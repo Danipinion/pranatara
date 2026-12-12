@@ -97,3 +97,13 @@ def get_current_user(
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User tidak ditemukan.")
     return user
+
+
+def require_merchant(user: User = Depends(get_current_user)) -> User:
+    """Ensure the authenticated user has the merchant role."""
+    if user.role != "merchant":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Akses ditolak: fitur ini khusus untuk pemilik UMKM (merchant).",
+        )
+    return user

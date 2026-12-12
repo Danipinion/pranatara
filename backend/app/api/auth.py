@@ -76,6 +76,7 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
     user = User(
         email=payload.email,
         username=payload.username,
+        role=payload.role,
         phone_number=payload.phone_number,
         hashed_password=hash_password(payload.password),
     )
@@ -183,6 +184,7 @@ def get_me(user: User = Depends(get_current_user)):
         id=user.id,
         email=user.email,
         username=user.username,
+        role=user.role,
         phone_number=user.phone_number,
         has_store=len(user.stores) > 0,
         created_at=user.created_at,

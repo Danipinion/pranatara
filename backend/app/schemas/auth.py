@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -6,6 +7,7 @@ from pydantic import BaseModel, Field, model_validator
 class RegisterRequest(BaseModel):
     email: str = Field(..., max_length=255)
     username: str = Field(..., min_length=3, max_length=100)
+    role: Literal["merchant", "customer"] = "merchant"
     phone_number: str | None = Field(default=None, max_length=30)
     password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
@@ -42,6 +44,7 @@ class UserResponse(BaseModel):
     id: int
     email: str
     username: str
+    role: str
     phone_number: str | None
     has_store: bool
     created_at: datetime
