@@ -1,0 +1,56 @@
+from datetime import datetime
+
+from pydantic import BaseModel, Field, model_validator
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+    username: str = Field(..., min_length=3, max_length=100)
+    phone_number: str | None = Field(default=None, max_length=30)
+    password: str = Field(..., min_length=8, max_length=128)
+    confirm_password: str = Field(..., min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def passwords_match(self) -> "RegisterRequest":
+        if self.password != self.confirm_password:
+            raise ValueError("Konfirmasi password tidak cocok.")
+        return self
+
+
+class LoginRequest(BaseModel):
+    identifier: str = Field(..., min_length=3, max_length=255)
+    password: str = Field(..., min_length=1)
+
+
+class GoogleAuthRequest(BaseModel):
+    credential: str = Field(..., min_length=10)
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(..., min_length=10)
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in_minutes: int
+    session_id: int
+
+
+class UserResponse(BaseModel):
+    id: int
+    email: str
+    username: str
+    phone_number: str | None
+    has_store: bool
+    created_at: datetime
+
+
+class SessionResponse(BaseModel):
+    id: int
+    device_info: str
+    ip_address: str
+    login_at: datetime
+    last_active_at: datetime
+    is_current: bool
