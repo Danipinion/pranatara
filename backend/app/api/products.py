@@ -1,10 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import Product, Store, User
 from app.schemas.product import ProductCreate, ProductResponse, ProductUpdate
+from app.services.storage import upload_product_image
+
+ALLOWED_IMAGE_TYPES = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 router = APIRouter(prefix="/api/v1/products", tags=["Products"])
 
@@ -17,6 +25,29 @@ def _get_merchant_store(user: User, db: Session) -> Store:
             detail="Toko belum dibuat. Silakan selesaikan onboarding terlebih dahulu.",
         )
     return store
+
+
+@router.post("/upload-image")
+async def upload_image(
+    file: UploadFile = File(...),
+    user: User = Depends(require_merchant),
+):
+    if file.content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Format gambar harus JPG, PNG, atau WebP.",
+        )
+
+    data = await file.read()
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ukuran gambar maksimal 5 MB.",
+        )
+
+    ext = ALLOWED_IMAGE_TYPES[file.content_type]
+    image_url = upload_product_image(data, file.content_type, ext)
+    return {"image_url": image_url}
 
 
 @router.post("", response_model=ProductResponse, status_code=status.HTTP_201_CREATED)
