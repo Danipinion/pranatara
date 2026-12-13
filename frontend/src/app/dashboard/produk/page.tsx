@@ -25,9 +25,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDashboard } from "@/components/providers/DashboardContext";
+import { CategoryCombobox } from "@/components/products/CategoryCombobox";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { NumberedPagination } from "@/components/ui/pagination";
 import {
   Dialog,
   DialogContent,
@@ -47,6 +49,7 @@ import {
   type ImportCommitResult,
   type ImportPreviewResult,
   type ProductItem,
+  type ProductPaginatedResult,
   type ProductVariantItem,
   type StockAdjustmentResult,
   type StockMovementItem,
@@ -133,7 +136,7 @@ interface ProductFormState {
   category: string;
   sku: string;
   price: string;
-  promo_price: string;
+  promo_discount_pct: string;
   stock: string;
   min_stock: string;
   description: string;
@@ -176,9 +179,14 @@ function ProdukPageContent() {
   const initialCategory = searchParams.get("category") || "";
   const initialIncludeArchived = searchParams.get("include_archived") === "true";
   const initialSort = searchParams.get("sort") || "newest";
+  const initialPage = Math.max(1, Number.parseInt(searchParams.get("page") || "1", 10) || 1);
   const initialAction = searchParams.get("action");
 
   const [products, setProducts] = useState<ProductItem[]>([]);
+  const [totalProducts, setTotalProducts] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(initialPage);
+  const [pageSize, setPageSize] = useState(10);
   const [knownCategories, setKnownCategories] = useState<string[]>([]);
   const [categoriesSummary, setCategoriesSummary] = useState<CategorySummaryItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,7 +216,7 @@ function ProdukPageContent() {
     category: "",
     sku: "",
     price: "",
-    promo_price: "",
+    promo_discount_pct: "",
     stock: "0",
     min_stock: defaultMinStock,
     description: "",
@@ -264,13 +272,17 @@ function ProdukPageContent() {
 
   // Debounce search input
   useEffect(() => {
+    const nextTrimmed = searchInput.trim();
     const timer = setTimeout(() => {
-      setDebouncedQuery(searchInput.trim());
+      if (nextTrimmed !== debouncedQuery) {
+        setDebouncedQuery(nextTrimmed);
+        setPage(1);
+      }
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, debouncedQuery]);
 
-  // Sync filters to URL
+  // Sync filters & page to URL
   useEffect(() => {
     const params = new URLSearchParams();
     if (debouncedQuery) params.set("query", debouncedQuery);
@@ -278,11 +290,12 @@ function ProdukPageContent() {
     if (categoryFilter) params.set("category", categoryFilter);
     if (includeArchived) params.set("include_archived", "true");
     if (sortBy !== "newest") params.set("sort", sortBy);
+    if (page > 1) params.set("page", String(page));
 
     const qs = params.toString();
     const nextUrl = qs ? `${pathname}?${qs}` : pathname;
     router.replace(nextUrl, { scroll: false });
-  }, [debouncedQuery, stockStatus, categoryFilter, includeArchived, sortBy, pathname, router]);
+  }, [debouncedQuery, stockStatus, categoryFilter, includeArchived, sortBy, page, pathname, router]);
 
   const openAddModal = useCallback(() => {
     setEditingProduct(null);
@@ -292,7 +305,7 @@ function ProdukPageContent() {
       category: "",
       sku: "",
       price: "",
-      promo_price: "",
+      promo_discount_pct: "",
       stock: "0",
       min_stock: String(store?.default_min_stock ?? 5),
       description: "",
@@ -304,12 +317,22 @@ function ProdukPageContent() {
   const openEditModal = useCallback((item: ProductItem) => {
     setEditingProduct(item);
     setFormError(null);
+    let initialPct = "";
+    if (
+      item.promo_price !== null &&
+      item.promo_price !== undefined &&
+      item.price > 0 &&
+      item.promo_price < item.price
+    ) {
+      const pct = Math.round(((item.price - item.promo_price) / item.price) * 100);
+      if (pct > 0) initialPct = String(pct);
+    }
     setFormState({
       name: item.name,
       category: item.category || "",
       sku: item.sku || "",
       price: String(item.price),
-      promo_price: item.promo_price !== null && item.promo_price !== undefined ? String(item.promo_price) : "",
+      promo_discount_pct: initialPct,
       stock: String(item.stock),
       min_stock: String(item.min_stock),
       description: item.description || "",
@@ -347,6 +370,8 @@ function ProdukPageContent() {
     setLoadError(null);
     try {
       const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("page_size", String(pageSize));
       if (debouncedQuery) params.set("query", debouncedQuery);
       if (stockStatus !== "all") params.set("stock_status", stockStatus);
       if (categoryFilter) params.set("category", categoryFilter);
@@ -354,17 +379,22 @@ function ProdukPageContent() {
       if (sortBy) params.set("sort", sortBy);
 
       const qs = params.toString();
-      const data = await apiFetch<ProductItem[]>(
-        `/api/v1/products${qs ? `?${qs}` : ""}`,
+      const data = await apiFetch<ProductPaginatedResult>(
+        `/api/v1/products/paginated${qs ? `?${qs}` : ""}`,
         {},
         true
       );
-      setProducts(data);
+      setProducts(data.items);
+      setTotalProducts(data.total);
+      setTotalPages(data.total_pages);
+      if (data.page !== page) {
+        setPage(data.page);
+      }
 
       // Accumulate known categories so filter dropdown remains helpful even when filtered
       setKnownCategories((prev) => {
         const merged = new Set(prev);
-        for (const item of data) {
+        for (const item of data.items) {
           if (item.category && item.category.trim()) {
             merged.add(item.category.trim());
           }
@@ -378,7 +408,7 @@ function ProdukPageContent() {
     } finally {
       setLoading(false);
     }
-  }, [store, debouncedQuery, stockStatus, categoryFilter, includeArchived, sortBy]);
+  }, [store, page, pageSize, debouncedQuery, stockStatus, categoryFilter, includeArchived, sortBy]);
 
   const loadCategoriesSummary = useCallback(async () => {
     if (!store) return;
@@ -577,6 +607,7 @@ function ProdukPageContent() {
     setCategoryFilter("");
     setIncludeArchived(false);
     setSortBy("newest");
+    setPage(1);
   };
 
   // Image upload with client-side MIME + 5MB check
@@ -629,7 +660,9 @@ function ProdukPageContent() {
 
     const trimmedName = formState.name.trim();
     const parsedPrice = Number(formState.price);
-    const parsedPromo = formState.promo_price.trim() ? Number(formState.promo_price) : null;
+    const parsedDiscountPct = formState.promo_discount_pct.trim()
+      ? Number(formState.promo_discount_pct)
+      : null;
     const parsedStock = Number(formState.stock || 0);
     const parsedMinStock = Number(formState.min_stock || 0);
 
@@ -641,14 +674,21 @@ function ProdukPageContent() {
       setFormError("Harga normal harus berupa angka bulat nonnegatif.");
       return;
     }
-    if (parsedPromo !== null && (!Number.isInteger(parsedPromo) || parsedPromo < 0)) {
-      setFormError("Harga promo harus berupa angka bulat nonnegatif.");
+    if (
+      parsedDiscountPct !== null &&
+      (!Number.isInteger(parsedDiscountPct) || parsedDiscountPct < 0 || parsedDiscountPct > 99)
+    ) {
+      setFormError("Persentase diskon promo harus antara 0% sampai 99%.");
       return;
     }
-    if (parsedPromo !== null && parsedPromo > parsedPrice) {
-      setFormError("Harga promo tidak boleh melebihi harga normal.");
+    if (parsedDiscountPct !== null && parsedDiscountPct > 0 && parsedPrice <= 0) {
+      setFormError("Isi harga normal lebih dari Rp0 untuk menerapkan diskon promo.");
       return;
     }
+    const parsedPromo =
+      parsedDiscountPct !== null && parsedDiscountPct > 0
+        ? Math.round((parsedPrice * (100 - parsedDiscountPct)) / 100)
+        : null;
     if (!editingProduct && (!Number.isInteger(parsedStock) || parsedStock < 0)) {
       setFormError("Stok awal harus berupa angka bulat 0 atau lebih.");
       return;
@@ -1011,7 +1051,10 @@ function ProdukPageContent() {
           <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Pilih kategori">
             <button
               type="button"
-              onClick={() => setCategoryFilter("")}
+              onClick={() => {
+                setCategoryFilter("");
+                setPage(1);
+              }}
               className={
                 !categoryFilter
                   ? "min-h-10 px-3 rounded-md text-xs font-semibold bg-[#073642] text-[#fdf6e3] transition-colors"
@@ -1026,7 +1069,10 @@ function ProdukPageContent() {
                 <button
                   key={cat.name}
                   type="button"
-                  onClick={() => setCategoryFilter(active ? "" : cat.name)}
+                  onClick={() => {
+                    setCategoryFilter(active ? "" : cat.name);
+                    setPage(1);
+                  }}
                   className={
                     active
                       ? "min-h-10 px-3 rounded-md text-xs font-semibold bg-[#1b6e68] text-[#fdf6e3] inline-flex items-center gap-2 transition-colors"
@@ -1098,7 +1144,10 @@ function ProdukPageContent() {
             <select
               id="filter-category"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setPage(1);
+              }}
               className="h-11 w-full rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 text-sm text-[#073642] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
             >
               <option value="">Semua Kategori</option>
@@ -1118,7 +1167,10 @@ function ProdukPageContent() {
             <select
               id="sort-products"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value)}
+              onChange={(e) => {
+                setSortBy(e.target.value);
+                setPage(1);
+              }}
               className="h-11 w-full rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 text-sm text-[#073642] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
             >
               {SORT_OPTIONS.map((opt) => (
@@ -1144,7 +1196,10 @@ function ProdukPageContent() {
                 <button
                   key={chip.id}
                   type="button"
-                  onClick={() => setStockStatus(chip.id)}
+                  onClick={() => {
+                    setStockStatus(chip.id);
+                    setPage(1);
+                  }}
                   className={
                     active
                       ? "min-h-9 px-3 rounded-md text-xs font-semibold bg-[#073642] text-[#fdf6e3] transition-colors"
@@ -1162,7 +1217,10 @@ function ProdukPageContent() {
               <input
                 type="checkbox"
                 checked={includeArchived}
-                onChange={(e) => setIncludeArchived(e.target.checked)}
+                onChange={(e) => {
+                  setIncludeArchived(e.target.checked);
+                  setPage(1);
+                }}
                 className="h-4 w-4 rounded border-[#dcd4be] accent-[#073642]"
               />
               <span>Tampilkan Arsip</span>
@@ -1469,6 +1527,19 @@ function ProdukPageContent() {
               );
             })}
           </div>
+
+          <NumberedPagination
+            page={page}
+            totalPages={totalPages}
+            total={totalProducts}
+            pageSize={pageSize}
+            itemLabel="produk"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </>
       ) : hasActiveFilters ? (
         <div className="rounded-lg border border-dashed border-[#dcd4be] bg-[#fefbf3] py-12 px-6 text-center space-y-4">
@@ -1554,19 +1625,20 @@ function ProdukPageContent() {
             <div className="grid sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label htmlFor="prod-category">Kategori (Opsional)</Label>
-                <Input
+                <CategoryCombobox
                   id="prod-category"
                   value={formState.category}
-                  onChange={(e) => setFormState((p) => ({ ...p, category: e.target.value }))}
-                  placeholder="Contoh: Minuman"
-                  list="kategori-saran"
-                  className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                  categories={knownCategories}
+                  placeholder="Nama kategori"
+                  onChange={(nextCat) => setFormState((p) => ({ ...p, category: nextCat }))}
+                  onCreateCategory={(newCat) =>
+                    setKnownCategories((prev) =>
+                      prev.some((c) => c.toLowerCase() === newCat.toLowerCase())
+                        ? prev
+                        : [...prev, newCat].sort((a, b) => a.localeCompare(b, "id"))
+                    )
+                  }
                 />
-                <datalist id="kategori-saran">
-                  {knownCategories.map((cat) => (
-                    <option key={cat} value={cat} />
-                  ))}
-                </datalist>
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="prod-sku">Kode SKU (Opsional)</Label>
@@ -1574,7 +1646,7 @@ function ProdukPageContent() {
                   id="prod-sku"
                   value={formState.sku}
                   onChange={(e) => setFormState((p) => ({ ...p, sku: e.target.value }))}
-                  placeholder="Contoh: PRD-001"
+                  placeholder="PRD-001"
                   className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
                 />
               </div>
@@ -1596,17 +1668,40 @@ function ProdukPageContent() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="prod-promo">Harga Promo (Opsional)</Label>
+                <Label htmlFor="prod-promo">Diskon Promo (%) (Opsional)</Label>
                 <Input
                   id="prod-promo"
                   type="number"
                   min={0}
+                  max={99}
                   step={1}
-                  value={formState.promo_price}
-                  onChange={(e) => setFormState((p) => ({ ...p, promo_price: e.target.value }))}
-                  placeholder="Kosongkan jika normal"
+                  value={formState.promo_discount_pct}
+                  onChange={(e) =>
+                    setFormState((p) => ({ ...p, promo_discount_pct: e.target.value }))
+                  }
+                  placeholder="0"
                   className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
                 />
+                {(() => {
+                  const basePrice = Number(formState.price);
+                  const pct = Number(formState.promo_discount_pct);
+                  if (
+                    formState.promo_discount_pct.trim() &&
+                    Number.isFinite(basePrice) &&
+                    basePrice > 0 &&
+                    Number.isInteger(pct) &&
+                    pct > 0 &&
+                    pct <= 99
+                  ) {
+                    const promoVal = Math.round((basePrice * (100 - pct)) / 100);
+                    return (
+                      <p className="text-xs font-medium text-[#596b00]">
+                        Harga promo: Rp{promoVal.toLocaleString("id-ID")}
+                      </p>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
             </div>
 

@@ -1,5 +1,6 @@
 import csv
 import io
+import math
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
@@ -16,6 +17,7 @@ from app.schemas.product import (
     ImportPreviewResponse,
     ImportValidRow,
     ProductCreate,
+    ProductPaginatedResponse,
     ProductResponse,
     ProductUpdate,
     ProductVariantCreate,
@@ -502,21 +504,20 @@ def create_product(
     return product
 
 
-@router.get("", response_model=list[ProductResponse])
-def list_my_products(
-    query: str | None = Query(default=None),
-    stock_status: str = Query(default="all"),
-    category: str | None = Query(default=None),
-    include_archived: bool = Query(default=False),
-    sort: str = Query(default="newest"),
-    user: User = Depends(require_merchant),
-    db: Session = Depends(get_db),
+def _build_products_query(
+    db: Session,
+    *,
+    store_id: int,
+    query: str | None = None,
+    stock_status: str = "all",
+    category: str | None = None,
+    include_archived: bool = False,
+    sort: str = "newest",
 ):
-    store = _get_merchant_store(user, db)
     q = (
         db.query(Product)
         .options(selectinload(Product.variants))
-        .filter(Product.store_id == store.id)
+        .filter(Product.store_id == store_id)
     )
 
     if not include_archived:
@@ -564,7 +565,65 @@ def list_my_products(
     else:
         q = q.order_by(Product.created_at.desc(), Product.id.desc())
 
+    return q
+
+
+@router.get("", response_model=list[ProductResponse])
+def list_my_products(
+    query: str | None = Query(default=None),
+    stock_status: str = Query(default="all"),
+    category: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    sort: str = Query(default="newest"),
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    q = _build_products_query(
+        db,
+        store_id=store.id,
+        query=query,
+        stock_status=stock_status,
+        category=category,
+        include_archived=include_archived,
+        sort=sort,
+    )
     return q.all()
+
+
+@router.get("/paginated", response_model=ProductPaginatedResponse)
+def list_my_products_paginated(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=5, le=100),
+    query: str | None = Query(default=None),
+    stock_status: str = Query(default="all"),
+    category: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
+    sort: str = Query(default="newest"),
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    q = _build_products_query(
+        db,
+        store_id=store.id,
+        query=query,
+        stock_status=stock_status,
+        category=category,
+        include_archived=include_archived,
+        sort=sort,
+    )
+    total = q.count()
+    total_pages = max(1, math.ceil(total / page_size))
+    safe_page = min(page, total_pages)
+    items = q.offset((safe_page - 1) * page_size).limit(page_size).all()
+    return ProductPaginatedResponse(
+        items=items,
+        total=total,
+        page=safe_page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
 
 
 @router.get("/categories", response_model=list[CategorySummaryResponse])
