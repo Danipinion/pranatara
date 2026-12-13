@@ -41,7 +41,8 @@ class AgentRunStatusResponse(BaseModel):
 
 
 class ApprovalDecisionRequest(BaseModel):
-    decision: Literal["approve", "reject"]
+    decision: Literal["approve", "reject", "revise"]
+    request_revision: bool = True
     reason: str | None = Field(default=None, max_length=500)
     proposal_version: int | None = Field(default=None, ge=1)
     proposal_hash: str | None = Field(default=None, max_length=64)
