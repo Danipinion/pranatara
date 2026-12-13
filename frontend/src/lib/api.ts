@@ -39,6 +39,15 @@ export interface UserProfile {
   created_at: string;
 }
 
+export type StorefrontStatus = "draft" | "ready_for_review" | "published";
+
+export interface NotificationPrefs {
+  new_approval: boolean;
+  critical_stock: boolean;
+  publish_failed: boolean;
+  new_order: boolean;
+}
+
 export interface StoreProfile {
   id: number;
   user_id: number;
@@ -53,15 +62,42 @@ export interface StoreProfile {
   target_audience: string | null;
   promo_tone: string;
   whatsapp_number: string | null;
+  operating_hours?: string | null;
+  max_discount_pct?: number;
+  default_min_stock?: number;
+  storefront_status?: StorefrontStatus | string;
+  notification_prefs?: NotificationPrefs;
   theme_config: Record<string, unknown>;
+  draft_theme_config?: Record<string, unknown>;
   is_published: boolean;
+  last_published_at?: string | null;
   created_at: string;
+}
+
+export interface ProductVariantItem {
+  id: number;
+  store_id?: number;
+  product_id: number;
+  name: string;
+  sku: string | null;
+  price_delta: number;
+  stock: number;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CategorySummaryItem {
+  name: string;
+  product_count: number;
+  low_stock_count: number;
 }
 
 export interface ProductItem {
   id: number;
   store_id: number;
   name: string;
+  category: string | null;
+  sku: string | null;
   description: string | null;
   price: number;
   promo_price: number | null;
@@ -69,24 +105,300 @@ export interface ProductItem {
   min_stock: number;
   sales_count: number;
   image_url: string | null;
+  is_active: boolean;
+  variants?: ProductVariantItem[];
   created_at: string;
+}
+
+export type StockReasonType = "restock" | "offline_sale" | "online_sale" | "damaged" | "correction";
+
+export interface StockMovementItem {
+  id: number;
+  store_id?: number;
+  product_id: number;
+  actor_user_id?: number | null;
+  actor_name?: string | null;
+  delta: number;
+  stock_before: number;
+  stock_after: number;
+  reason_type: StockReasonType | string;
+  note: string | null;
+  created_at: string;
+}
+
+export interface StockAdjustmentResult {
+  product: ProductItem;
+  movement: StockMovementItem;
+}
+
+export interface ImportValidRow {
+  row_number: number;
+  name: string;
+  category?: string | null;
+  sku?: string | null;
+  price: number;
+  promo_price?: number | null;
+  stock: number;
+  min_stock: number;
+  description?: string | null;
+}
+
+export interface ImportErrorRow {
+  row_number: number;
+  name?: string | null;
+  sku?: string | null;
+  errors: string[];
+}
+
+export interface ImportPreviewResult {
+  total_rows: number;
+  valid_count: number;
+  error_count: number;
+  valid_rows: ImportValidRow[];
+  errors: ImportErrorRow[];
+}
+
+export interface ImportCommitResult {
+  imported_count: number;
+  skipped_count: number;
+  created_ids?: number[];
+  errors?: ImportErrorRow[];
+  message?: string;
+}
+
+export interface AttentionItem {
+  type: string;
+  severity: "critical" | "warning" | "info" | string;
+  title: string;
+  reason: string;
+  cta_href: string;
+  cta_label?: string;
+}
+
+export interface AuditActivityItem {
+  id: number;
+  store_id?: number;
+  actor_user_id?: number | null;
+  actor_name?: string | null;
+  event_type: string;
+  entity_type?: string | null;
+  entity_id?: string | number | null;
+  summary: string;
+  metadata_json?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export interface DashboardIntegrationsStatus {
+  telegram_connected: boolean;
+  storage_ready: boolean;
+  agent_ready: boolean;
+}
+
+export interface SalesTrendPoint {
+  date: string;
+  label: string;
+  gross_revenue: number;
+  orders_count: number;
+}
+
+export interface TopProductStat {
+  product_id: number | null;
+  name: string;
+  quantity_sold: number;
+  gross_revenue: number;
+}
+
+export interface SalesChannelBreakdown {
+  online_revenue: number;
+  online_orders: number;
+  offline_revenue: number;
+  offline_orders: number;
+}
+
+export interface SalesAnalyticsResponse {
+  has_transactions: boolean;
+  period_days: number;
+  gross_revenue: number;
+  orders_count: number;
+  avg_order_value: number;
+  previous_gross_revenue: number;
+  revenue_change_pct: number | null;
+  channel_breakdown: SalesChannelBreakdown;
+  trend: SalesTrendPoint[];
+  top_products: TopProductStat[];
+  updated_at: string;
+}
+
+export type OrderChannel = "offline" | "online";
+export type OrderStatus = "pending" | "paid" | "completed" | "cancelled";
+
+export interface OrderItemSnapshot {
+  id: number;
+  order_id?: number;
+  product_id: number | null;
+  variant_id: number | null;
+  product_name_snapshot: string;
+  variant_name_snapshot: string | null;
+  unit_price_snapshot: number;
+  quantity: number;
+  subtotal: number;
+}
+
+export interface OrderRecord {
+  id: number;
+  store_id: number;
+  order_number: string;
+  channel: OrderChannel | string;
+  status: OrderStatus | string;
+  customer_name: string | null;
+  note: string | null;
+  gross_total: number;
+  created_by_user_id?: number | null;
+  items: OrderItemSnapshot[];
+  created_at: string;
+  updated_at: string;
+}
+
+export type PromoChannel = "telegram" | "whatsapp_draft" | "instagram_draft";
+export type PromoScheduleStatus =
+  | "draft"
+  | "pending_approval"
+  | "approved"
+  | "published"
+  | "cancelled";
+
+export interface PromoScheduleItem {
+  id: number;
+  store_id: number;
+  product_id: number | null;
+  product_name?: string | null;
+  product_price?: number | null;
+  computed_promo_price?: number | null;
+  approval_id: number | null;
+  title: string;
+  channel: PromoChannel | string;
+  discount_pct: number;
+  caption: string | null;
+  scheduled_at: string;
+  status: PromoScheduleStatus | string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DashboardSummary {
+  total_active_products: number;
+  products_without_image: number;
+  critical_stock_count: number;
+  low_stock_count: number;
+  safe_stock_count: number;
+  pending_approvals_count: number;
+  store_status: StorefrontStatus | string;
+  store_slug: string;
+  last_published_at: string | null;
+  has_transactions: boolean;
+  orders_count_7d?: number;
+  gross_revenue_7d?: number;
+  avg_order_value_7d?: number;
+  sales_trend_7d?: SalesTrendPoint[];
+  integrations_status: DashboardIntegrationsStatus;
+  attention_items: AttentionItem[];
+  recent_activities: AuditActivityItem[];
+  updated_at: string;
+}
+
+export interface StorefrontVersionItem {
+  id: number;
+  store_id?: number;
+  version_number: number;
+  theme_config: Record<string, unknown>;
+  published_by_user_id?: number | null;
+  created_at: string;
+}
+
+export interface StorefrontState {
+  store_status: StorefrontStatus | string;
+  is_published: boolean;
+  slug: string;
+  name?: string;
+  sector?: string;
+  description?: string | null;
+  operating_hours?: string | null;
+  whatsapp_number?: string | null;
+  live_theme_config: Record<string, unknown>;
+  draft_theme_config: Record<string, unknown>;
+  last_published_at: string | null;
+  missing_fields: string[];
+  versions: StorefrontVersionItem[];
+}
+
+export interface SlugCheckResult {
+  available: boolean;
+  slug: string;
+}
+
+export type ApprovalDecisionStatus = "pending" | "approved" | "rejected" | "expired";
+export type ApprovalExecutionStatus = "not_started" | "executing" | "executed" | "failed";
+
+export interface AgentApprovalPayload {
+  action_type?: string;
+  summary?: string;
+  reasoning?: string;
+  confidence_note?: string;
+  impact_summary?: string;
+  risk_note?: string;
+  payload?: Record<string, unknown>;
+  [key: string]: unknown;
 }
 
 export interface AgentApprovalItem {
   id: number;
   store_id: number;
   thread_id: string;
+  parent_approval_id?: number | null;
+  proposal_version?: number;
+  proposal_hash?: string | null;
   action_type: string;
-  payload: {
-    action_type?: string;
-    summary?: string;
-    reasoning?: string;
-    payload?: Record<string, unknown>;
-  };
-  status: "pending" | "approved" | "rejected";
+  payload: AgentApprovalPayload;
+  status: ApprovalDecisionStatus;
+  execution_status?: ApprovalExecutionStatus;
+  execution_result?: Record<string, unknown> | null;
   rejection_reason: string | null;
+  expires_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AgentApprovalDetail extends AgentApprovalItem {
+  revisions?: AgentApprovalItem[];
+  parent?: AgentApprovalItem | null;
+  ancestors?: AgentApprovalItem[];
+  children?: AgentApprovalItem[];
+  revision_chain?: AgentApprovalItem[];
+}
+
+export interface AgentRunResponse {
+  run_id?: string;
+  approval_id?: number | null;
+  thread_id: string;
+  status: string;
+  process_status?: string;
+  proposal_version?: number;
+  proposal_hash?: string | null;
+  expires_at?: string | null;
+  proposal?: AgentApprovalPayload | null;
+  message?: string;
+}
+
+export interface TelegramIntegrationState {
+  connected: boolean;
+  channel_label: string | null;
+  channel_id: string | null;
+  last_verified_at: string | null;
+  source?: string | null;
+}
+
+export interface IntegrationsState {
+  telegram: TelegramIntegrationState;
 }
 
 export interface SessionItem {
@@ -96,6 +408,25 @@ export interface SessionItem {
   login_at: string;
   last_active_at: string;
   is_current: boolean;
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  fieldErrors?: Record<string, string>;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    fieldErrors?: Record<string, string>
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.fieldErrors = fieldErrors;
+  }
 }
 
 export function saveTokens(tokens: Pick<TokenResponse, "access_token" | "refresh_token">) {
@@ -143,17 +474,40 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     let message = `Permintaan gagal (${res.status})`;
+    let code: string | undefined;
+    let fieldErrors: Record<string, string> | undefined;
+
+    if (res.status === 401) {
+      message = "Sesi Anda telah berakhir. Silakan masuk kembali.";
+    } else if (res.status === 403) {
+      message = "Anda tidak memiliki izin untuk mengakses tindakan ini.";
+    } else if (res.status === 429) {
+      message = "Terlalu banyak permintaan. Coba lagi beberapa saat lagi.";
+    }
+
     try {
       const data = await res.json();
       if (typeof data.detail === "string") {
         message = data.detail;
+      } else if (typeof data.message === "string") {
+        message = data.message;
       } else if (Array.isArray(data.detail) && data.detail[0]?.msg) {
         message = data.detail[0].msg;
+      }
+      if (typeof data.code === "string") {
+        code = data.code;
+      }
+      if (data.field_errors && typeof data.field_errors === "object") {
+        fieldErrors = data.field_errors as Record<string, string>;
       }
     } catch {
       // keep default message
     }
-    throw new Error(message);
+    throw new ApiError(message, res.status, code, fieldErrors);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
   }
 
   return res.json() as Promise<T>;

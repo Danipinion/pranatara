@@ -1,28 +1,178 @@
 import json
-from typing import Literal, TypedDict
+import re
+from typing import Any, Literal, TypedDict
 
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from sqlalchemy.orm import Session
 
 from app.agent.tools import (
-    execute_promo_and_post,
+    PROMO_CHANNEL_LABELS,
+    compute_proposal_hash,
+    execute_multichannel_promo,
     execute_publish_store,
+    execute_restock_po_draft,
+    execute_sales_insight,
     fetch_store_context,
 )
 from app.core.config import settings
 from app.core.database import SessionLocal
 
+ALLOWED_ACTION_TYPES = {"publish_store", "promo_post", "restock_po", "po_draft", "sales_insight"}
 
-class AgentState(TypedDict):
+
+class AgentState(TypedDict, total=False):
     store_id: int
     goal: str
-    context: dict
-    plan: dict
+    action_hint: str | None
+    channel: str | None
+    scheduled_at: str | None
+    context: dict[str, Any]
+    plan: dict[str, Any]
+    previous_plan: dict[str, Any] | None
     decision: str | None
     rejection_reason: str | None
-    execution_result: dict | None
+    execution_result: dict[str, Any] | None
+
+
+def _clean_text(value: str | None) -> str:
+    if not value:
+        return ""
+    return value.replace("\u2014", ", ").replace("\u2013", "-").strip()
+
+
+def _extract_plan_field(plan: dict[str, Any] | None, key: str) -> Any:
+    if not isinstance(plan, dict):
+        return None
+    nested = plan.get("payload")
+    if isinstance(nested, dict) and key in nested and nested[key] is not None:
+        return nested[key]
+    return plan.get(key)
+
+
+def _normalize_action_type(action_type: str | None) -> str | None:
+    if not action_type:
+        return None
+    norm = action_type.strip().lower()
+    if norm == "stock_restock":
+        return "restock_po"
+    if norm in {"trend_insight", "sales_analysis", "insight"}:
+        return "sales_insight"
+    if norm in ALLOWED_ACTION_TYPES:
+        return norm
+    return None
+
+
+def _normalize_channel_value(channel: str | None) -> str | None:
+    if not channel:
+        return None
+    norm = str(channel).strip().lower()
+    if norm in {"whatsapp", "wa", "whatsapp_draft"}:
+        return "whatsapp_draft"
+    if norm in {"instagram", "ig", "instagram_draft"}:
+        return "instagram_draft"
+    if norm in {"telegram", "tg"}:
+        return "telegram"
+    return None
+
+
+def _detect_channel(
+    channel: str | None = None,
+    goal: str = "",
+    rejection_reason: str | None = None,
+    previous_plan: dict[str, Any] | None = None,
+) -> str:
+    # 1. Explicit channel switch in rejection reason takes priority on revision
+    if rejection_reason:
+        rl = rejection_reason.lower()
+        if "whatsapp" in rl or "wa.me" in rl or re.search(r"\bwa\b", rl):
+            return "whatsapp_draft"
+        if "instagram" in rl or re.search(r"\big\b", rl):
+            return "instagram_draft"
+        if "telegram" in rl:
+            return "telegram"
+
+    # 2. Explicit channel argument
+    explicit = _normalize_channel_value(channel)
+    if explicit:
+        return explicit
+
+    # 3. Channel mentioned in goal
+    gl = (goal or "").lower()
+    if "whatsapp" in gl or "wa.me" in gl or re.search(r"\bwa\b", gl):
+        return "whatsapp_draft"
+    if "instagram" in gl or re.search(r"\big\b", gl) or "reels" in gl:
+        return "instagram_draft"
+    if "telegram" in gl:
+        return "telegram"
+
+    # 4. Inherit from previous plan during revision
+    prev_ch = _normalize_channel_value(_extract_plan_field(previous_plan, "channel"))
+    if prev_ch:
+        return prev_ch
+
+    return "telegram"
+
+
+def _detect_action_type(goal: str, context: dict[str, Any], action_hint: str | None = None) -> str:
+    hint = _normalize_action_type(action_hint)
+    if hint:
+        return hint
+
+    goal_lower = goal.lower()
+    store = context.get("store", {})
+
+    if any(
+        k in goal_lower
+        for k in [
+            "tren penjualan",
+            "analisis penjualan",
+            "insight penjualan",
+            "sales insight",
+            "sales_insight",
+            "performa penjualan",
+            "omzet",
+            "produk terlaris",
+            "evaluasi penjualan",
+            "riwayat penjualan",
+            "insight",
+        ]
+    ):
+        return "sales_insight"
+    if any(k in goal_lower for k in ["draf po", "draft po", "buat po", "purchase order", "tanpa mengirim", "supplier"]):
+        if "restok" not in goal_lower and "restock" not in goal_lower and "analisis stok" not in goal_lower:
+            return "po_draft"
+    if any(
+        k in goal_lower
+        for k in [
+            "promo",
+            "diskon",
+            "telegram",
+            "whatsapp",
+            "instagram",
+            "lambat laku",
+            "produk sepi",
+            "sepi",
+        ]
+    ):
+        return "promo_post"
+    if any(k in goal_lower for k in ["toko web", "publikasi", "publish", "konfigurasi toko", "storefront", "terbitkan"]):
+        return "publish_store"
+    if any(k in goal_lower for k in ["restok", "restock", "analisis stok", "stok tipis", "stok menipis", "stok kritis"]):
+        return "restock_po"
+    if "po" in re.findall(r"\bpo\b", goal_lower):
+        return "po_draft"
+    if "toko" in goal_lower or "web" in goal_lower:
+        return "publish_store"
+
+    stock_summary = context.get("stock_summary", {})
+    if not store.get("is_published"):
+        return "publish_store"
+    if (stock_summary.get("critical_count", 0) + stock_summary.get("low_count", 0)) > 0:
+        return "restock_po"
+    return "promo_post"
 
 
 def _build_llm() -> ChatGoogleGenerativeAI | None:
@@ -31,101 +181,956 @@ def _build_llm() -> ChatGoogleGenerativeAI | None:
     return ChatGoogleGenerativeAI(
         model="gemini-2.0-flash",
         google_api_key=settings.GEMINI_API_KEY,
-        temperature=0.3,
+        temperature=0.25,
+        timeout=20,
+        max_retries=1,
     )
 
 
-def planner_node(state: AgentState) -> dict:
-    """Analyze store & product data, decompose goal, and propose a concrete action."""
+def _select_promo_candidate(
+    products: list[dict[str, Any]],
+    rejection_reason: str | None,
+    previous_plan: dict[str, Any] | None,
+    sales_history_30d: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    if not products:
+        return None
+
+    sold_30d_map: dict[int, int] = {}
+    if isinstance(sales_history_30d, dict):
+        for item in sales_history_30d.get("top_products") or []:
+            if isinstance(item, dict) and item.get("product_id") is not None:
+                sold_30d_map[int(item["product_id"])] = int(item.get("quantity_sold") or 0)
+        for item in sales_history_30d.get("slow_moving_products") or []:
+            if isinstance(item, dict) and item.get("product_id") is not None:
+                sold_30d_map.setdefault(int(item["product_id"]), int(item.get("quantity_sold_30d") or 0))
+
+    # Prefer safe-stock products (stock > min_stock), ordered by lowest 30d sales / sales_count first
+    safe_products = [p for p in products if p.get("stock", 0) > p.get("min_stock", 0)]
+    candidates = sorted(
+        safe_products if safe_products else [p for p in products if p.get("stock", 0) > 0] or products,
+        key=lambda p: (sold_30d_map.get(p["id"], p.get("sales_count", 0)), p.get("sales_count", 0), -p.get("stock", 0)),
+    )
+
+    prev_pid = _extract_plan_field(previous_plan, "product_id")
+    if rejection_reason:
+        reason_lower = rejection_reason.lower()
+        # If merchant named a specific product in rejection reason, pick it
+        for p in products:
+            if p["name"].lower() in reason_lower:
+                return p
+        # If merchant asked to switch product, skip previous product_id
+        if prev_pid and len(candidates) > 1 and any(k in reason_lower for k in ["ganti", "lain", "beda", "produk lain"]):
+            for p in candidates:
+                if p["id"] != prev_pid:
+                    return p
+        # If merchant didn't ask to change product and previous_plan targeted a specific product (e.g. from PromoSchedule), keep it
+        if prev_pid is not None:
+            for p in products:
+                if p["id"] == prev_pid:
+                    return p
+
+    return candidates[0]
+
+
+def _clamp_discount_pct(requested_pct: float, max_discount_pct: int) -> int:
+    upper = max(1, min(int(max_discount_pct), 90))
+    return max(5, min(int(round(requested_pct)), upper))
+
+
+def _build_sales_insight_plan(
+    context: dict[str, Any],
+    goal: str,
+    rejection_reason: str | None = None,
+) -> dict[str, Any]:
+    store = context.get("store", {})
+    products = context.get("products", [])
+    sales = context.get("sales_history_30d") or {}
+    storefront_diff = context.get("storefront_diff", {})
+    data_timestamp = context.get("data_timestamp")
+    max_discount_pct = int(store.get("max_discount_pct") or 30)
+
+    orders_count = int(sales.get("orders_count") or 0)
+    gross_revenue = int(sales.get("gross_revenue") or 0)
+    avg_order_value = int(sales.get("avg_order_value") or 0)
+    online_orders = int(sales.get("online_orders") or 0)
+    online_revenue = int(sales.get("online_revenue") or 0)
+    offline_orders = int(sales.get("offline_orders") or 0)
+    offline_revenue = int(sales.get("offline_revenue") or 0)
+    top_products = list(sales.get("top_products") or [])[:3]
+    slow_moving = list(sales.get("slow_moving_products") or [])[:5]
+    zero_sale_count = int(sales.get("zero_sale_products_count") or 0)
+
+    revision_note = ""
+    if rejection_reason:
+        revision_note = f" Fokus disesuaikan berdasarkan masukan Anda: {rejection_reason}."
+
+    if orders_count == 0:
+        missing_fields = list(storefront_diff.get("missing_fields") or [])
+        recommended_actions: list[str] = []
+        if len(products) == 0:
+            recommended_actions.append("Tambahkan minimal 3 produk utama di halaman Produk & Stok lengkap dengan harga dan stok awal.")
+        else:
+            no_img = sum(1 for p in products if not p.get("image_url"))
+            if no_img > 0:
+                recommended_actions.append(f"Lengkapi foto untuk {no_img} produk aktif agar katalog lebih meyakinkan pembeli.")
+        if not store.get("is_published"):
+            recommended_actions.append("Tinjau dan terbitkan Toko Web Anda agar tautan katalog siap dibagikan ke pelanggan.")
+        recommended_actions.append("Catat transaksi pertama (offline maupun online) di menu Transaksi agar agen dapat membaca tren penjualan aktual.")
+        if products:
+            first_prod = products[0]
+            intro_disc = min(10, max_discount_pct)
+            recommended_actions.append(
+                f"Pertimbangkan promo pembuka diskon {intro_disc}% untuk '{first_prod['name']}' via Draf WhatsApp atau Telegram untuk memancing pesanan perdana."
+            )
+
+        primary_rec = recommended_actions[0]
+        data_basis_text = (
+            "Belum ada transaksi tercatat dalam 30 hari terakhir (0 pesanan non-batal). "
+            f"Rencana disusun dari kondisi profil toko dan {len(products)} produk aktif saat ini."
+        )
+        confidence = (
+            "Rendah untuk analisis tren penjualan: Belum ada transaksi tercatat, "
+            "sehingga agen tidak membuat perkiraan omzet atau tren palsu."
+        )
+        return {
+            "action_type": "sales_insight",
+            "summary": _clean_text(
+                f"Belum ada transaksi tercatat di '{store.get('name', 'Toko Anda')}': siapkan katalog & langkah transaksi perdana"
+            ),
+            "reasoning": _clean_text(
+                "Belum ada transaksi tercatat dalam 30 hari terakhir, sehingga tren omzet kotor maupun produk terlaris belum dapat dihitung. "
+                f"Sebagai langkah aman sebelum menjalankan promo besar, agen menyusun rencana persiapan katalog dan pencatatan transaksi perdana.{revision_note}"
+            ),
+            "confidence_note": _clean_text(confidence),
+            "impact_summary": _clean_text(
+                "Menyimpan rencana tindak lanjut awal ke riwayat evaluasi toko. Tidak mengubah harga, stok, atau mengirim pesan eksternal."
+            ),
+            "risk_note": "Aman: tidak ada mutasi harga, stok, atau pengiriman pesan eksternal otomatis.",
+            "data_basis": {
+                "timestamp": data_timestamp,
+                "period_days": 30,
+                "has_transactions": False,
+                "orders_count": 0,
+                "gross_revenue": 0,
+                "active_products_count": len(products),
+                "missing_fields_count": len(missing_fields),
+                "revenue_type": "omzet_kotor_bukan_laba",
+                "summary_text": data_basis_text,
+            },
+            "payload": {
+                "has_transactions": False,
+                "period_days": 30,
+                "orders_count": 0,
+                "gross_revenue": 0,
+                "avg_order_value": 0,
+                "revenue_note": "Belum ada transaksi tercatat. Omzet kotor akan dihitung otomatis setelah transaksi pertama dicatat.",
+                "channel_split": {
+                    "online_orders": 0,
+                    "online_revenue": 0,
+                    "offline_orders": 0,
+                    "offline_revenue": 0,
+                },
+                "top_products": [],
+                "slow_moving_products": [],
+                "missing_fields": missing_fields,
+                "recommended_action": _clean_text(primary_rec),
+                "recommended_actions": [_clean_text(a) for a in recommended_actions],
+                "target_channel": "Evaluasi Internal (tanpa pengiriman eksternal)",
+                "data_range": "30 hari terakhir (Belum ada transaksi tercatat)",
+                "data_basis": _clean_text(data_basis_text),
+                "confidence_note": _clean_text(confidence),
+                "impact_summary": "Mencatat rencana aktivasi katalog & transaksi perdana tanpa mengubah data toko.",
+            },
+        }
+
+    # Real orders exist (orders_count > 0)
+    top_names = ", ".join(
+        f"{tp['name']} ({tp['quantity_sold']} terjual, omzet kotor Rp{int(tp['gross_revenue']):,})"
+        for tp in top_products
+    )
+    safe_slow = [s for s in slow_moving if int(s.get("stock") or 0) > int(s.get("min_stock") or 0)]
+    target_slow = safe_slow[0] if safe_slow else (slow_moving[0] if slow_moving else None)
+
+    recommended_actions = []
+    if top_products and target_slow and target_slow.get("product_id") != top_products[0].get("product_id"):
+        disc_suggestion = min(15, max_discount_pct)
+        recommended_actions.append(
+            f"Buat paket bundling produk terlaris '{top_products[0]['name']}' dengan produk lambat laku '{target_slow['name']}' "
+            f"(atau diskon terarah maksimal {disc_suggestion}% untuk '{target_slow['name']}' yang stoknya masih {target_slow['stock']} unit)."
+        )
+    elif target_slow:
+        disc_suggestion = min(15, max_discount_pct)
+        recommended_actions.append(
+            f"Dorong perputaran '{target_slow['name']}' ({target_slow['quantity_sold_30d']} terjual dalam 30 hari, stok {target_slow['stock']} unit) "
+            f"melalui promo terarah diskon hingga {disc_suggestion}%."
+        )
+
+    if online_orders == 0 and offline_orders > 0:
+        recommended_actions.append(
+            "Seluruh transaksi 30 hari terakhir berasal dari kanal offline. Bagikan tautan Toko Web via Draf WhatsApp atau Instagram untuk mulai membuka pesanan online."
+        )
+    elif offline_orders == 0 and online_orders > 0:
+        recommended_actions.append(
+            "Seluruh transaksi tercatat dari kanal online. Pastikan penjualan langsung di tempat juga dicatat di menu Transaksi agar omzet harian lengkap."
+        )
+    else:
+        online_share = round((online_orders / orders_count) * 100)
+        offline_share = 100 - online_share
+        recommended_actions.append(
+            f"Jaga keseimbangan kanal penjualan (Online {online_share}% vs Offline {offline_share}%) dengan menjadwalkan promo berkala di Kalender Promosi."
+        )
+
+    if top_products:
+        recommended_actions.append(
+            f"Pastikan stok produk terlaris '{top_products[0]['name']}' selalu aman di atas batas minimum agar tidak kehilangan penjualan."
+        )
+
+    primary_action = recommended_actions[0]
+    slow_summary = (
+        f"Terdapat {zero_sale_count} produk aktif belum terjual dalam 30 hari terakhir, termasuk '{target_slow['name']}'."
+        if zero_sale_count > 0 and target_slow
+        else (
+            f"Produk dengan pergerakan paling lambat adalah '{target_slow['name']}' ({target_slow['quantity_sold_30d']} unit terjual)."
+            if target_slow
+            else "Seluruh produk aktif tercatat memiliki pergerakan penjualan."
+        )
+    )
+
+    confidence = (
+        f"Tinggi: insight dihitung langsung dari {orders_count} transaksi non-batal dalam 30 hari terakhir. "
+        "Catatan: seluruh angka rupiah merupakan omzet kotor, bukan laba bersih karena biaya modal belum dicatat."
+        if orders_count >= 5
+        else f"Sedang: baru tersedia {orders_count} transaksi non-batal dalam 30 hari terakhir; tren akan makin akurat seiring bertambahnya transaksi. "
+        "Catatan: angka rupiah merupakan omzet kotor, bukan laba bersih."
+    )
+
+    data_basis_text = (
+        f"30 hari terakhir: {orders_count} transaksi non-batal, omzet kotor Rp{gross_revenue:,} "
+        f"(Online {online_orders} transaksi / Rp{online_revenue:,}, Offline {offline_orders} transaksi / Rp{offline_revenue:,}). "
+        "Nilai ini adalah omzet kotor, bukan laba bersih."
+    )
+
+    return {
+        "action_type": "sales_insight",
+        "summary": _clean_text(
+            f"Insight 30 hari: {orders_count} transaksi dengan omzet kotor Rp{gross_revenue:,} dan rekomendasi aksi produk"
+        ),
+        "reasoning": _clean_text(
+            f"Dalam 30 hari terakhir tercatat {orders_count} transaksi non-batal dengan total omzet kotor Rp{gross_revenue:,} "
+            f"(rata-rata Rp{avg_order_value:,} per pesanan; Online {online_orders} transaksi senilai Rp{online_revenue:,}, "
+            f"Offline {offline_orders} transaksi senilai Rp{offline_revenue:,}). "
+            f"Produk terlaris: {top_names or 'belum ada rincian item'}. {slow_summary} "
+            f"Rekomendasi utama: {primary_action}{revision_note}"
+        ),
+        "confidence_note": _clean_text(confidence),
+        "impact_summary": _clean_text(
+            "Menyimpan hasil analisis tren 30 hari dan rencana tindak lanjut ke riwayat toko. "
+            "Tidak mengubah harga promo, stok, atau mengirim pesan keluar secara otomatis."
+        ),
+        "risk_note": "Aman: persetujuan ini hanya menyimpan rencana evaluasi internal; promo atau restok lanjutan tetap butuh persetujuan terpisah.",
+        "data_basis": {
+            "timestamp": data_timestamp,
+            "period_days": 30,
+            "has_transactions": True,
+            "orders_count": orders_count,
+            "gross_revenue": gross_revenue,
+            "avg_order_value": avg_order_value,
+            "online_orders": online_orders,
+            "offline_orders": offline_orders,
+            "revenue_type": "omzet_kotor_bukan_laba",
+            "summary_text": data_basis_text,
+        },
+        "payload": {
+            "has_transactions": True,
+            "period_days": 30,
+            "orders_count": orders_count,
+            "gross_revenue": gross_revenue,
+            "avg_order_value": avg_order_value,
+            "revenue_note": "Omzet kotor dihitung dari total transaksi non-batal (bukan laba bersih karena biaya modal belum dicatat).",
+            "channel_split": {
+                "online_orders": online_orders,
+                "online_revenue": online_revenue,
+                "offline_orders": offline_orders,
+                "offline_revenue": offline_revenue,
+            },
+            "top_products": top_products,
+            "slow_moving_products": slow_moving,
+            "zero_sale_products_count": zero_sale_count,
+            "recommended_action": _clean_text(primary_action),
+            "recommended_actions": [_clean_text(a) for a in recommended_actions],
+            "target_channel": "Evaluasi Internal (omzet kotor 30 hari)",
+            "data_range": f"30 hari terakhir ({orders_count} transaksi non-batal)",
+            "data_basis": _clean_text(data_basis_text),
+            "confidence_note": _clean_text(confidence),
+            "impact_summary": _clean_text(
+                f"Mencatat rekomendasi berbasis omzet kotor Rp{gross_revenue:,} ({orders_count} transaksi) untuk ditindaklanjuti."
+            ),
+        },
+    }
+
+
+def _build_deterministic_plan(
+    action_type: str,
+    context: dict[str, Any],
+    goal: str,
+    rejection_reason: str | None = None,
+    previous_plan: dict[str, Any] | None = None,
+    channel: str | None = None,
+    scheduled_at: str | None = None,
+) -> dict[str, Any]:
+    store = context.get("store", {})
+    products = context.get("products", [])
+    integrations = context.get("integrations", {})
+    storefront_diff = context.get("storefront_diff", {})
+    sales_history_30d = context.get("sales_history_30d") or {}
+    data_timestamp = context.get("data_timestamp")
+    max_discount_pct = int(store.get("max_discount_pct") or 30)
+
+    if action_type == "sales_insight":
+        return _build_sales_insight_plan(context, goal=goal, rejection_reason=rejection_reason)
+
+    revision_note = ""
+    if rejection_reason:
+        revision_note = f" Disesuaikan berdasarkan masukan Anda: {rejection_reason}."
+
+    if action_type == "publish_store":
+        merged_draft = dict(store.get("merged_draft_theme_config") or store.get("theme_config") or {})
+        if not merged_draft.get("hero_title"):
+            merged_draft["hero_title"] = f"Selamat Datang di {store.get('name', 'Toko Kami')}"
+        if not merged_draft.get("hero_subtitle"):
+            audience = store.get("target_audience") or "pelanggan setia Anda"
+            merged_draft["hero_subtitle"] = f"Pilihan produk terbaik sektor {store.get('sector', 'ritel')} untuk {audience}"
+        if not merged_draft.get("template_type") and not merged_draft.get("template"):
+            sector = (store.get("sector") or "ritel").lower()
+            merged_draft["template_type"] = sector if sector in {"kuliner", "ritel", "jasa"} else "ritel"
+
+        if rejection_reason:
+            merged_draft["revision_note"] = _clean_text(rejection_reason)
+
+        live_theme = store.get("theme_config") or {}
+        changes = list(storefront_diff.get("changes") or [])
+        # Also include any defaults newly added into merged_draft vs live_theme
+        existing_change_fields = {c["field"] for c in changes}
+        for key, val in merged_draft.items():
+            if key not in existing_change_fields and live_theme.get(key) != val:
+                changes.append(
+                    {
+                        "field": key,
+                        "label": key.replace("_", " ").title(),
+                        "before": live_theme.get(key),
+                        "after": val,
+                    }
+                )
+
+        missing_fields = list(storefront_diff.get("missing_fields") or [])
+        slug = store.get("slug", "")
+        public_url = f"/toko/{slug}" if slug else "/toko"
+        warning_text = (
+            f"Perlu diperhatikan: masih ada {len(missing_fields)} data yang belum lengkap sebelum publikasi."
+            if missing_fields
+            else "Semua data profil toko utama sudah siap dipublikasikan."
+        )
+
+        return {
+            "action_type": "publish_store",
+            "summary": _clean_text(
+                f"Terbitkan pembaruan toko web '{store.get('name', 'UMKM')}' ke {public_url}"
+            ),
+            "reasoning": _clean_text(
+                f"Ditemukan {len(changes)} perubahan konfigurasi dibanding versi live saat ini. {warning_text}{revision_note}"
+            ),
+            "confidence_note": _clean_text(
+                "Tinggi: seluruh konfigurasi dibaca langsung dari profil toko, draf tema, dan katalog aktif."
+            ),
+            "impact_summary": _clean_text(
+                f"Halaman publik {public_url} akan diperbarui dan snapshot versi sebelumnya disimpan untuk rollback."
+            ),
+            "risk_note": _clean_text(
+                "Pelanggan langsung melihat tampilan baru setelah disetujui. Anda dapat rollback ke versi sebelumnya kapan saja."
+            ),
+            "data_basis": {
+                "timestamp": data_timestamp,
+                "active_products_count": len(products),
+                "changes_count": len(changes),
+                "missing_fields_count": len(missing_fields),
+            },
+            "payload": {
+                "theme_config": merged_draft,
+                "changes": changes,
+                "missing_fields": missing_fields,
+                "public_url": public_url,
+                "store_slug": slug,
+                "target_channel": f"Toko Web Publik ({public_url})",
+                "confidence_note": "Tinggi: berdasarkan data profil dan draf toko aktif.",
+                "impact_summary": f"Publikasi toko ke {public_url} dengan cadangan versi otomatis.",
+            },
+        }
+
+    if action_type == "promo_post":
+        target = _select_promo_candidate(
+            products,
+            rejection_reason,
+            previous_plan,
+            sales_history_30d=sales_history_30d,
+        )
+        resolved_channel = _detect_channel(
+            channel=channel,
+            goal=goal,
+            rejection_reason=rejection_reason,
+            previous_plan=previous_plan,
+        )
+        channel_label = PROMO_CHANNEL_LABELS.get(resolved_channel, resolved_channel)
+        resolved_scheduled_at = scheduled_at or _extract_plan_field(previous_plan, "scheduled_at")
+        prev_schedule_id = _extract_plan_field(previous_plan, "promo_schedule_id")
+
+        tg_connected = bool(integrations.get("telegram_connected"))
+        tg_label = integrations.get("telegram_channel_label") or integrations.get("telegram_channel_id") or "Kanal Telegram Toko"
+        if resolved_channel == "telegram":
+            target_channel = (
+                f"Telegram: {tg_label}" if tg_connected else "Telegram (belum tersambung, cek Pengaturan Usaha)"
+            )
+        elif resolved_channel == "whatsapp_draft":
+            target_channel = "Draf WhatsApp (salin teks / tautan wa.me, tidak kirim otomatis)"
+        else:
+            target_channel = "Draf Instagram (caption, tagar & arahan visual, tidak unggah otomatis)"
+
+        # Determine discount percentage within store.max_discount_pct
+        prev_disc = _extract_plan_field(previous_plan, "discount_pct")
+        default_discount = min(int(prev_disc) if isinstance(prev_disc, (int, float)) and prev_disc > 0 else 15, max_discount_pct)
+        if rejection_reason:
+            pct_match = re.search(r"(\d{1,2})\s*%", rejection_reason)
+            if pct_match:
+                default_discount = _clamp_discount_pct(int(pct_match.group(1)), max_discount_pct)
+            elif any(k in rejection_reason.lower() for k in ["lebih kecil", "turunkan", "kecilkan", "terlalu besar"]):
+                default_discount = _clamp_discount_pct(max(5, default_discount - 5), max_discount_pct)
+            elif any(k in rejection_reason.lower() for k in ["lebih besar", "naikkan", "tambah diskon"]):
+                default_discount = _clamp_discount_pct(default_discount + 5, max_discount_pct)
+
+        if target:
+            original_price = max(0, int(target["price"]))
+            discount_pct = _clamp_discount_pct(default_discount, max_discount_pct)
+            promo_price = int(round(original_price * (100 - discount_pct) / 100))
+            promo_price = max(0, min(promo_price, original_price))
+            actual_discount_pct = (
+                round(((original_price - promo_price) / original_price) * 100) if original_price > 0 else 0
+            )
+            tone = (store.get("promo_tone") or "santai").lower()
+            if tone == "formal":
+                caption = (
+                    f"Penawaran Khusus dari {store.get('name', 'Toko Kami')}.\n"
+                    f"Dapatkan {target['name']} dengan harga spesial Rp{promo_price:,} "
+                    f"(harga normal Rp{original_price:,}, hemat {actual_discount_pct}%).\n"
+                    f"Stok tersedia saat ini: {target['stock']} unit."
+                )
+            else:
+                caption = (
+                    f"Promo Spesial di {store.get('name', 'Toko Kami')}!\n"
+                    f"{target['name']} lagi diskon {actual_discount_pct}% dari Rp{original_price:,} "
+                    f"jadi cuma Rp{promo_price:,}!\n"
+                    f"Yuk langsung pesan selagi stok masih aman ({target['stock']} unit)."
+                )
+            if rejection_reason and any(k in rejection_reason.lower() for k in ["singkat", "pendek"]):
+                caption = (
+                    f"Promo {store.get('name', '')}: {target['name']} diskon {actual_discount_pct}% "
+                    f"jadi Rp{promo_price:,} (dari Rp{original_price:,})."
+                )
+
+            stock_safe = target.get("stock", 0) > target.get("min_stock", 0)
+            confidence = (
+                "Tinggi: produk memiliki stok aman di atas batas minimum dan penjualan paling rendah di katalog."
+                if stock_safe
+                else "Sedang: tidak ada produk berstok aman penuh, sehingga dipilih produk dengan stok tersedia terbanyak."
+            )
+
+            if resolved_channel == "telegram":
+                impact_summary = f"Harga promo produk diperbarui menjadi Rp{promo_price:,} dan 1 pesan promosi dikirim ke {target_channel}."
+                risk_note = "Harga promo langsung tampil di katalog toko dan pesan dikirim ke kanal Telegram setelah Anda setujui."
+            elif resolved_channel == "whatsapp_draft":
+                impact_summary = f"Harga promo produk diperbarui menjadi Rp{promo_price:,} dan draf broadcast WhatsApp + tautan wa.me disiapkan untuk disalin."
+                risk_note = "Harga promo diterapkan ke katalog toko setelah disetujui. Pesan WhatsApp tidak dikirim otomatis ke pelanggan."
+            else:
+                impact_summary = f"Harga promo produk diperbarui menjadi Rp{promo_price:,} dan draf caption, tagar, serta arahan visual Instagram disiapkan."
+                risk_note = "Harga promo diterapkan ke katalog toko setelah disetujui. Konten tidak diunggah otomatis ke Instagram."
+
+            promo_payload: dict[str, Any] = {
+                "product_id": target["id"],
+                "product_name": target["name"],
+                "original_price": original_price,
+                "promo_price": promo_price,
+                "discount_pct": actual_discount_pct,
+                "max_discount_pct": max_discount_pct,
+                "channel": resolved_channel,
+                "channel_label": channel_label,
+                "target_channel": target_channel,
+                "caption": _clean_text(caption),
+                "image_url": target.get("image_url"),
+                "confidence_note": _clean_text(confidence),
+                "impact_summary": _clean_text(impact_summary),
+            }
+            if resolved_scheduled_at:
+                promo_payload["scheduled_at"] = str(resolved_scheduled_at)
+            if prev_schedule_id is not None:
+                promo_payload["promo_schedule_id"] = prev_schedule_id
+            if resolved_channel == "instagram_draft":
+                sector_tag = re.sub(r"[^a-zA-Z0-9]", "", (store.get("sector") or "UMKM").title()) or "UMKM"
+                promo_payload["hashtags"] = [f"#{sector_tag}Lokal", "#UMKMIndonesia", "#PromoUMKM", "#BelanjaLokal"]
+                promo_payload["visual_brief"] = _clean_text(
+                    f"Foto close-up '{target['name']}' dengan pencahayaan terang (rasio 4:5), tampilkan stiker diskon {actual_discount_pct}% dan harga Rp{promo_price:,}."
+                )
+
+            return {
+                "action_type": "promo_post",
+                "summary": _clean_text(
+                    f"Promo diskon {actual_discount_pct}% untuk '{target['name']}' (Rp{original_price:,} -> Rp{promo_price:,}) via {channel_label}"
+                ),
+                "reasoning": _clean_text(
+                    f"'{target['name']}' dipilih karena penjualannya tergolong lambat ({target.get('sales_count', 0)} terjual) "
+                    f"dengan stok {target['stock']} unit (batas minimum {target['min_stock']}). "
+                    f"Diskon {actual_discount_pct}% mematuhi batas maksimal toko sebesar {max_discount_pct}%.{revision_note}"
+                ),
+                "confidence_note": _clean_text(confidence),
+                "impact_summary": _clean_text(impact_summary),
+                "risk_note": _clean_text(risk_note),
+                "data_basis": {
+                    "timestamp": data_timestamp,
+                    "channel": resolved_channel,
+                    "max_discount_pct": max_discount_pct,
+                    "product_sales_count": target.get("sales_count", 0),
+                    "product_stock": target.get("stock", 0),
+                    "product_min_stock": target.get("min_stock", 0),
+                },
+                "payload": promo_payload,
+            }
+
+        # No products in catalog
+        caption = (
+            f"Halo pelanggan {store.get('name', 'Toko Kami')}! "
+            f"Kunjungi toko kami untuk melihat penawaran terbaru hari ini."
+        )
+        empty_impact = (
+            f"1 pesan promosi umum akan dikirim ke {target_channel}."
+            if resolved_channel == "telegram"
+            else f"Draf teks promosi umum untuk {channel_label} akan disiapkan tanpa pengiriman otomatis."
+        )
+        empty_risk = (
+            "Pesan dikirim langsung ke kanal Telegram setelah disetujui."
+            if resolved_channel == "telegram"
+            else f"Aman: hanya menyiapkan draf salin untuk {channel_label}, tidak mengirim otomatis."
+        )
+        empty_payload: dict[str, Any] = {
+            "product_id": None,
+            "product_name": None,
+            "original_price": None,
+            "promo_price": None,
+            "discount_pct": 0,
+            "max_discount_pct": max_discount_pct,
+            "channel": resolved_channel,
+            "channel_label": channel_label,
+            "target_channel": target_channel,
+            "caption": _clean_text(caption),
+            "image_url": None,
+            "confidence_note": "Rendah: katalog produk belum terisi.",
+            "impact_summary": _clean_text(empty_impact),
+        }
+        if resolved_scheduled_at:
+            empty_payload["scheduled_at"] = str(resolved_scheduled_at)
+        if prev_schedule_id is not None:
+            empty_payload["promo_schedule_id"] = prev_schedule_id
+
+        return {
+            "action_type": "promo_post",
+            "summary": _clean_text(f"Siapkan draf promosi umum '{store.get('name', 'Toko')}' via {channel_label}"),
+            "reasoning": _clean_text(
+                f"Belum ada produk aktif di katalog untuk diberi diskon spesifik, sehingga dibuat promosi toko umum.{revision_note}"
+            ),
+            "confidence_note": "Rendah: katalog produk masih kosong, disarankan menambah produk terlebih dahulu.",
+            "impact_summary": _clean_text(empty_impact),
+            "risk_note": _clean_text(empty_risk),
+            "data_basis": {"timestamp": data_timestamp, "channel": resolved_channel, "active_products_count": 0},
+            "payload": empty_payload,
+        }
+
+    # restock_po or po_draft
+    low_or_critical = [
+        p for p in products if p.get("stock", 0) <= p.get("min_stock", 0)
+    ]
+    low_or_critical.sort(key=lambda p: (p.get("stock", 0), p.get("min_stock", 0) - p.get("stock", 0)))
+
+    qty_multiplier = 1.0
+    if rejection_reason:
+        rl = rejection_reason.lower()
+        if any(k in rl for k in ["kurangi", "lebih sedikit", "setengah", "kecilkan"]):
+            qty_multiplier = 0.6
+        elif any(k in rl for k in ["tambah", "lebih banyak", "perbanyak", "dobel"]):
+            qty_multiplier = 1.5
+
+    selected = low_or_critical if low_or_critical else sorted(products, key=lambda p: p.get("stock", 0))[:3]
+    items: list[dict[str, Any]] = []
+    for p in selected[:8]:
+        min_s = max(1, int(p.get("min_stock") or store.get("default_min_stock") or 5))
+        cur_s = max(0, int(p.get("stock") or 0))
+        target_level = max(min_s * 3, cur_s + min_s)
+        base_qty = max(min_s, target_level - cur_s)
+        rec_qty = max(1, int(round(base_qty * qty_multiplier)))
+        items.append(
+            {
+                "product_id": p["id"],
+                "product_name": p["name"],
+                "sku": p.get("sku"),
+                "current_stock": cur_s,
+                "min_stock": min_s,
+                "stock_status": "critical" if cur_s <= 0 else ("low" if cur_s <= min_s else "safe"),
+                "recommended_qty": rec_qty,
+                "unit_price": p.get("price", 0),
+            }
+        )
+
+    total_units = sum(i["recommended_qty"] for i in items)
+    lines = [
+        f"- {i['product_name']}: pesan {i['recommended_qty']} unit (stok saat ini {i['current_stock']}, batas min {i['min_stock']})"
+        for i in items
+    ]
+    supplier_msg = (
+        f"Halo Supplier, kami dari {store.get('name', 'Toko UMKM')} ingin mengajukan draf pemesanan restok berikut:\n"
+        + ("\n".join(lines) if lines else "- Belum ada item yang perlu direstok saat ini.")
+        + "\nMohon konfirmasi ketersediaan dan estimasi pengiriman. Terima kasih."
+    )
+
+    is_po_only = action_type == "po_draft"
+    if items:
+        if low_or_critical:
+            summary = (
+                f"Draf PO supplier untuk {len(items)} produk stok kritis/menipis ({total_units} unit, tidak dikirim otomatis)"
+                if is_po_only
+                else f"Rekomendasi restok {len(items)} produk stok kritis/menipis ({total_units} unit) beserta draf PO"
+            )
+            reasoning = (
+                f"Ditemukan {sum(1 for i in items if i['stock_status'] == 'critical')} produk stok habis (0) dan "
+                f"{sum(1 for i in items if i['stock_status'] == 'low')} produk stok menipis di bawah batas minimum. "
+                f"Draf PO disiapkan untuk tinjauan internal dan tidak pernah dikirim otomatis ke supplier.{revision_note}"
+            )
+            confidence = "Tinggi: perhitungan didasarkan langsung pada stok aktual dan batas minimum tiap produk."
+        else:
+            summary = (
+                f"Draf PO cadangan untuk {len(items)} produk stok terendah ({total_units} unit, tidak dikirim otomatis)"
+                if is_po_only
+                else f"Semua stok saat ini aman; disiapkan draf restok cadangan untuk {len(items)} produk"
+            )
+            reasoning = (
+                f"Saat ini tidak ada produk dengan stok di bawah batas minimum. "
+                f"Agen menyiapkan draf PO cadangan untuk {len(items)} produk dengan sisa stok paling sedikit.{revision_note}"
+            )
+            confidence = "Sedang: semua produk berada di atas batas stok minimum; pembelian bersifat opsional."
+    else:
+        summary = "Belum ada produk aktif untuk dibuatkan draf PO restok"
+        reasoning = f"Katalog produk masih kosong. Tambahkan produk terlebih dahulu agar agen dapat menghitung kebutuhan restok.{revision_note}"
+        confidence = "Rendah: belum ada data produk di katalog."
+
+    return {
+        "action_type": action_type,
+        "summary": _clean_text(summary),
+        "reasoning": _clean_text(reasoning),
+        "confidence_note": _clean_text(confidence),
+        "impact_summary": _clean_text(
+            f"Menyimpan draf PO internal ({len(items)} item, total {total_units} unit). Tidak mengirim pesan ke supplier dan tidak mengubah stok."
+        ),
+        "risk_note": "Aman: tidak ada pengiriman otomatis ke supplier dan tidak ada perubahan stok katalog.",
+        "data_basis": {
+            "timestamp": data_timestamp,
+            "critical_count": context.get("stock_summary", {}).get("critical_count", 0),
+            "low_count": context.get("stock_summary", {}).get("low_count", 0),
+            "total_active_products": len(products),
+        },
+        "payload": {
+            "items": items,
+            "total_items": len(items),
+            "total_units": total_units,
+            "sent_to_supplier": False,
+            "auto_send": False,
+            "target_channel": "Draf Internal (tidak dikirim otomatis ke supplier)",
+            "supplier_message_draft": _clean_text(supplier_msg),
+            "confidence_note": _clean_text(confidence),
+            "impact_summary": _clean_text(
+                f"Draf PO {len(items)} produk ({total_units} unit) siap ditinjau; tidak dikirim otomatis."
+            ),
+        },
+    }
+
+
+def _sanitize_and_merge_llm_plan(
+    raw_plan: dict[str, Any],
+    fallback_plan: dict[str, Any],
+    context: dict[str, Any],
+    lock_action_type: bool = False,
+) -> dict[str, Any]:
+    """Validate LLM proposal against strict tenant & business guardrails."""
+    action_type = (
+        fallback_plan["action_type"]
+        if lock_action_type
+        else (_normalize_action_type(raw_plan.get("action_type")) or fallback_plan["action_type"])
+    )
+    if action_type != fallback_plan["action_type"]:
+        # Re-generate aligned fallback for the LLM's chosen valid action type
+        fallback_plan = _build_deterministic_plan(action_type, context, goal="")
+
+    store = context.get("store", {})
+    products_by_id = {p["id"]: p for p in context.get("products", [])}
+    max_discount_pct = int(store.get("max_discount_pct") or 30)
+
+    llm_payload = raw_plan.get("payload") if isinstance(raw_plan.get("payload"), dict) else {}
+    merged_payload = {**fallback_plan.get("payload", {})}
+
+    if action_type == "promo_post":
+        pid = llm_payload.get("product_id")
+        product = products_by_id.get(pid) if isinstance(pid, int) else None
+        if product is None and merged_payload.get("product_id") in products_by_id:
+            product = products_by_id[merged_payload["product_id"]]
+
+        # Preserve channel / schedule guardrails from fallback unless LLM proposes a valid channel
+        llm_channel = _normalize_channel_value(llm_payload.get("channel"))
+        if llm_channel and not fallback_plan.get("payload", {}).get("promo_schedule_id"):
+            merged_payload["channel"] = llm_channel
+            merged_payload["channel_label"] = PROMO_CHANNEL_LABELS.get(llm_channel, llm_channel)
+
+        if product is not None:
+            orig_price = max(0, int(product["price"]))
+            raw_promo = llm_payload.get("promo_price")
+            try:
+                promo_price = int(raw_promo) if raw_promo is not None else int(merged_payload["promo_price"])
+            except (TypeError, ValueError):
+                promo_price = int(merged_payload["promo_price"])
+
+            min_allowed_price = int(round(orig_price * (100 - max_discount_pct) / 100))
+            promo_price = max(min_allowed_price, min(promo_price, orig_price))
+            discount_pct = round(((orig_price - promo_price) / orig_price) * 100) if orig_price > 0 else 0
+
+            merged_payload.update(
+                {
+                    "product_id": product["id"],
+                    "product_name": product["name"],
+                    "original_price": orig_price,
+                    "promo_price": promo_price,
+                    "discount_pct": discount_pct,
+                    "max_discount_pct": max_discount_pct,
+                    "image_url": product.get("image_url"),
+                }
+            )
+        if isinstance(llm_payload.get("caption"), str) and llm_payload["caption"].strip():
+            merged_payload["caption"] = _clean_text(llm_payload["caption"])[:900]
+        if isinstance(llm_payload.get("visual_brief"), str) and llm_payload["visual_brief"].strip():
+            merged_payload["visual_brief"] = _clean_text(llm_payload["visual_brief"])[:400]
+        if isinstance(llm_payload.get("hashtags"), list) and llm_payload["hashtags"]:
+            clean_tags = [
+                f"#{re.sub(r'[^a-zA-Z0-9_]', '', str(tag).lstrip('#'))}"
+                for tag in llm_payload["hashtags"]
+                if str(tag).strip()
+            ]
+            clean_tags = [t for t in clean_tags if len(t) > 1][:8]
+            if clean_tags:
+                merged_payload["hashtags"] = clean_tags
+
+    elif action_type == "sales_insight":
+        # Never allow LLM to hallucinate order counts, revenue, or trends when orders_count == 0
+        has_tx = bool(fallback_plan.get("payload", {}).get("has_transactions"))
+        if not has_tx:
+            return fallback_plan
+        if isinstance(llm_payload.get("recommended_action"), str) and llm_payload["recommended_action"].strip():
+            rec_text = _clean_text(llm_payload["recommended_action"])[:400]
+            if "laba" not in rec_text.lower() and "profit" not in rec_text.lower():
+                merged_payload["recommended_action"] = rec_text
+        if isinstance(llm_payload.get("recommended_actions"), list):
+            clean_recs = [
+                _clean_text(str(item))[:300]
+                for item in llm_payload["recommended_actions"]
+                if isinstance(item, str) and item.strip() and "laba" not in item.lower() and "profit" not in item.lower()
+            ][:5]
+            if clean_recs:
+                merged_payload["recommended_actions"] = clean_recs
+
+    elif action_type == "publish_store":
+        if isinstance(llm_payload.get("theme_config"), dict):
+            base_theme = dict(merged_payload.get("theme_config") or {})
+            for k, v in llm_payload["theme_config"].items():
+                if isinstance(k, str) and len(k) <= 60:
+                    base_theme[k] = _clean_text(v) if isinstance(v, str) else v
+            merged_payload["theme_config"] = base_theme
+
+    elif action_type in {"restock_po", "po_draft"}:
+        if isinstance(llm_payload.get("items"), list) and llm_payload["items"]:
+            valid_items = []
+            for item in llm_payload["items"]:
+                if not isinstance(item, dict):
+                    continue
+                pid = item.get("product_id")
+                if not isinstance(pid, int) or pid not in products_by_id:
+                    continue
+                p = products_by_id[pid]
+                try:
+                    qty = max(1, min(10000, int(item.get("recommended_qty") or item.get("quantity") or 5)))
+                except (TypeError, ValueError):
+                    qty = 5
+                valid_items.append(
+                    {
+                        "product_id": p["id"],
+                        "product_name": p["name"],
+                        "sku": p.get("sku"),
+                        "current_stock": p["stock"],
+                        "min_stock": p["min_stock"],
+                        "stock_status": p["stock_status"],
+                        "recommended_qty": qty,
+                        "unit_price": p["price"],
+                    }
+                )
+            if valid_items:
+                merged_payload["items"] = valid_items
+                merged_payload["total_items"] = len(valid_items)
+                merged_payload["total_units"] = sum(i["recommended_qty"] for i in valid_items)
+        if isinstance(llm_payload.get("supplier_message_draft"), str) and llm_payload["supplier_message_draft"].strip():
+            merged_payload["supplier_message_draft"] = _clean_text(llm_payload["supplier_message_draft"])[:1200]
+        # Hard guardrail: NEVER auto-send PO
+        merged_payload["sent_to_supplier"] = False
+        merged_payload["auto_send"] = False
+
+    summary = _clean_text(raw_plan.get("summary")) if isinstance(raw_plan.get("summary"), str) else fallback_plan["summary"]
+    reasoning = _clean_text(raw_plan.get("reasoning")) if isinstance(raw_plan.get("reasoning"), str) else fallback_plan["reasoning"]
+    if action_type == "sales_insight":
+        if any(w in summary.lower() for w in ("laba", "profit")):
+            summary = fallback_plan["summary"]
+        if any(w in reasoning.lower() for w in ("laba", "profit")):
+            reasoning = fallback_plan["reasoning"]
+    confidence_note = (
+        _clean_text(raw_plan.get("confidence_note"))
+        if isinstance(raw_plan.get("confidence_note"), str) and raw_plan.get("confidence_note").strip()
+        else fallback_plan["confidence_note"]
+    )
+    impact_summary = (
+        _clean_text(raw_plan.get("impact_summary"))
+        if isinstance(raw_plan.get("impact_summary"), str) and raw_plan.get("impact_summary").strip()
+        else fallback_plan["impact_summary"]
+    )
+    risk_note = (
+        _clean_text(raw_plan.get("risk_note"))
+        if isinstance(raw_plan.get("risk_note"), str) and raw_plan.get("risk_note").strip()
+        else fallback_plan["risk_note"]
+    )
+
+    merged_payload["confidence_note"] = confidence_note
+    merged_payload["impact_summary"] = impact_summary
+
+    return {
+        "action_type": action_type,
+        "summary": summary or fallback_plan["summary"],
+        "reasoning": reasoning or fallback_plan["reasoning"],
+        "confidence_note": confidence_note,
+        "impact_summary": impact_summary,
+        "risk_note": risk_note,
+        "data_basis": fallback_plan.get("data_basis", {}),
+        "payload": merged_payload,
+    }
+
+
+def planner_node(state: AgentState) -> dict[str, Any]:
+    """Analyze store & product data, decompose goal, and propose a concrete structured action.
+
+    Never auto-executes on LLM/provider failure; always produces a proposal for human approval.
+    """
     db = SessionLocal()
     try:
         context = fetch_store_context(db, state["store_id"])
     finally:
         db.close()
 
-    llm = _build_llm()
-    rejection_note = ""
-    if state.get("rejection_reason"):
-        rejection_note = (
-            f"\n\nPERHATIAN: Usulan sebelumnya DITOLAK oleh pemilik UMKM dengan alasan: "
-            f"'{state['rejection_reason']}'. Revisi usulanmu agar sesuai dengan masukan tersebut."
-        )
+    goal = state.get("goal", "")
+    action_hint = state.get("action_hint")
+    channel = state.get("channel")
+    scheduled_at = state.get("scheduled_at")
+    rejection_reason = state.get("rejection_reason")
+    previous_plan = state.get("previous_plan") or state.get("plan") or None
 
+    expected_action = _detect_action_type(goal, context, action_hint=action_hint)
+    fallback_plan = _build_deterministic_plan(
+        expected_action,
+        context,
+        goal=goal,
+        rejection_reason=rejection_reason,
+        previous_plan=previous_plan,
+        channel=channel,
+        scheduled_at=scheduled_at,
+    )
+
+    llm = _build_llm()
     if llm:
+        rejection_block = ""
+        if rejection_reason:
+            rejection_block = (
+                f"\n\nPERHATIAN: Usulan sebelumnya DITOLAK pemilik usaha dengan alasan: "
+                f"'{rejection_reason}'. Usulan sebelumnya: {json.dumps(previous_plan or {}, ensure_ascii=False)}. "
+                "Revisi usulan agar menjawab masukan tersebut."
+            )
+
+        max_disc = context.get("store", {}).get("max_discount_pct", 30)
         prompt = (
-            "Kamu adalah Agen AI Operasional UMKM bernama Pranatara. "
-            "Analisis konteks toko dan daftar produk berikut, lalu buat rencana aksi JSON.\n"
-            f"Tujuan user: {state['goal']}{rejection_note}\n\n"
-            f"Konteks Toko & Produk:\n{json.dumps(context, ensure_ascii=False)}\n\n"
-            "Pilih SATU `action_type` yang paling sesuai: "
-            "`publish_store` (untuk generate/terbitkan toko web), "
-            "`promo_post` (untuk buat promo & auto-post ke Telegram), atau "
-            "`restock_po` (untuk usulan restock produk stok menipis).\n"
-            "Balas HANYA dengan JSON valid dengan struktur:\n"
-            '{"action_type": "...", "summary": "ringkasan singkat untuk pemilik UMKM", '
-            '"reasoning": "alasan analisis data", '
-            '"payload": {"theme_config": {...}, "product_id": 1, "promo_price": 15000, "caption": "...", "image_url": null}}'
+            "Kamu adalah Agen AI Operasional UMKM Pranatara. "
+            "Gunakan Bahasa Indonesia yang lugas untuk pemilik usaha, tanpa istilah teknis dan tanpa tanda em dash.\n"
+            f"Tujuan pemilik usaha: {goal}{rejection_block}\n\n"
+            f"Konteks Toko, Produk, Riwayat Penjualan 30 Hari & Jadwal Promo (HANYA gunakan product_id yang ada di daftar ini):\n"
+            f"{json.dumps(context, ensure_ascii=False)}\n\n"
+            "Pilih SATU `action_type` dari: `restock_po`, `promo_post`, `publish_store`, `po_draft`, `sales_insight`.\n"
+            f"Aturan wajib:\n"
+            f"- Untuk `promo_post`: pilih produk lambat laku dengan stok aman (stock > min_stock), "
+            f"pastikan diskon <= {max_disc}% dan 0 <= promo_price <= price. Dukung channel `telegram`, `whatsapp_draft`, atau `instagram_draft`.\n"
+            "- Untuk `sales_insight`: SELALU sebut angka transaksi sebagai 'omzet kotor' (JANGAN PERNAH menyebut laba atau profit). "
+            "Jika `sales_history_30d.orders_count == 0`, WAJIB menyatakan 'Belum ada transaksi tercatat' dan JANGAN mengarang tren penjualan.\n"
+            "- Untuk `restock_po` dan `po_draft`: JANGAN pernah mengirim PO otomatis (sent_to_supplier harus false).\n"
+            "- Untuk `publish_store`: periksa draf tema vs live dan cantumkan perubahan konkret.\n"
+            "Balas HANYA dengan JSON valid:\n"
+            '{"action_type": "...", "summary": "...", "reasoning": "...", '
+            '"confidence_note": "...", "impact_summary": "...", "risk_note": "...", "payload": {...}}'
         )
         try:
             resp = llm.invoke(prompt)
             raw = resp.content if isinstance(resp.content, str) else str(resp.content)
             raw = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            plan = json.loads(raw)
-            return {"context": context, "plan": plan, "rejection_reason": None}
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                plan = _sanitize_and_merge_llm_plan(
+                    parsed,
+                    fallback_plan,
+                    context,
+                    lock_action_type=bool(action_hint),
+                )
+                return {
+                    "context": context,
+                    "plan": plan,
+                    "previous_plan": plan,
+                    "rejection_reason": None,
+                }
         except Exception:
+            # Never auto-execute on LLM failure; fall back safely to deterministic proposal
             pass
 
-    # Deterministic fallback if GEMINI_API_KEY is not set or parsing fails
-    store = context.get("store", {})
-    products = context.get("products", [])
-    goal_lower = state["goal"].lower()
-
-    if "toko" in goal_lower or "web" in goal_lower or not store.get("is_published"):
-        plan = {
-            "action_type": "publish_store",
-            "summary": f"Siap menerbitkan toko web '{store.get('name', 'UMKM')}' dengan template sektor {store.get('sector', 'ritel')}.",
-            "reasoning": "Toko belum dipublikasikan; konfigurasi tema disesuaikan dengan sektor usaha.",
-            "payload": {
-                "theme_config": {
-                    **store.get("theme_config", {}),
-                    "hero_title": f"Selamat Datang di {store.get('name', 'Toko Kami')}",
-                    "hero_subtitle": f"Produk pilihan terbaik untuk {store.get('target_audience') or 'Anda'}",
-                }
-            },
-        }
-    else:
-        target = min(products, key=lambda p: p.get("sales_count", 0)) if products else None
-        promo_price = int(target["price"] * 0.85) if target else None
-        plan = {
-            "action_type": "promo_post",
-            "summary": (
-                f"Usulan promo diskon 15% untuk '{target['name']}' dan auto-post ke Telegram."
-                if target
-                else "Usulan posting promosi toko ke Telegram."
-            ),
-            "reasoning": "Produk dipilih berdasarkan penjualan terendah untuk mendorong perputaran stok.",
-            "payload": {
-                "product_id": target["id"] if target else None,
-                "promo_price": promo_price,
-                "caption": (
-                    f"Promo Spesial {store.get('name', '')}! {target['name']} kini hanya Rp{promo_price:,}!"
-                    if target
-                    else f"Kunjungi {store.get('name', 'toko kami')} sekarang!"
-                ),
-                "image_url": target.get("image_url") if target else None,
-            },
-        }
-    return {"context": context, "plan": plan, "rejection_reason": None}
+    return {
+        "context": context,
+        "plan": fallback_plan,
+        "previous_plan": fallback_plan,
+        "rejection_reason": None,
+    }
 
 
 def approval_gate_node(state: AgentState) -> Command[Literal["executor", "planner"]]:
     """Human-in-the-Loop checkpoint: pause until merchant approves or rejects with reason."""
+    plan = state.get("plan", {})
     human_input = interrupt(
         {
-            "action_type": state["plan"].get("action_type"),
-            "summary": state["plan"].get("summary"),
-            "reasoning": state["plan"].get("reasoning"),
-            "payload": state["plan"].get("payload", {}),
+            "action_type": plan.get("action_type"),
+            "summary": plan.get("summary"),
+            "reasoning": plan.get("reasoning"),
+            "confidence_note": plan.get("confidence_note"),
+            "impact_summary": plan.get("impact_summary"),
+            "risk_note": plan.get("risk_note"),
+            "proposal_hash": compute_proposal_hash(plan),
+            "payload": plan.get("payload", {}),
         }
     )
     decision = human_input.get("decision", "reject")
@@ -135,34 +1140,89 @@ def approval_gate_node(state: AgentState) -> Command[Literal["executor", "planne
     reason = human_input.get("reason") or "Perlu penyesuaian ulang."
     return Command(
         goto="planner",
-        update={"decision": "reject", "rejection_reason": reason},
+        update={
+            "decision": "reject",
+            "rejection_reason": reason,
+            "previous_plan": plan,
+        },
     )
 
 
-def executor_node(state: AgentState) -> dict:
+def execute_approved_action(
+    db: Session,
+    *,
+    store_id: int,
+    action_type: str,
+    plan: dict[str, Any],
+    actor_user_id: int | None = None,
+    approval_id: int | None = None,
+    previous_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Execute an approved proposal deterministically against PostgreSQL & external providers."""
+    payload = plan.get("payload") if isinstance(plan.get("payload"), dict) else plan
+    norm_action = _normalize_action_type(action_type) or action_type
+
+    if norm_action == "publish_store":
+        theme_config = (
+            payload.get("theme_config")
+            if isinstance(payload, dict) and isinstance(payload.get("theme_config"), dict)
+            else (plan.get("theme_config") if isinstance(plan.get("theme_config"), dict) else {})
+        )
+        return execute_publish_store(
+            db,
+            store_id=store_id,
+            theme_config=theme_config,
+            actor_user_id=actor_user_id,
+        )
+
+    if norm_action == "promo_post":
+        nested_payload = plan.get("payload") if isinstance(plan.get("payload"), dict) else {}
+        promo_payload = {**(plan if isinstance(plan, dict) else {}), **nested_payload}
+        return execute_multichannel_promo(
+            db,
+            store_id=store_id,
+            payload=promo_payload,
+            previous_result=previous_result,
+            approval_id=approval_id,
+        )
+
+    if norm_action == "sales_insight":
+        insight_payload = payload if isinstance(payload, dict) else {}
+        return execute_sales_insight(
+            db,
+            store_id=store_id,
+            payload=insight_payload,
+            approval_id=approval_id,
+        )
+
+    if norm_action in {"restock_po", "po_draft"}:
+        return execute_restock_po_draft(
+            db,
+            store_id=store_id,
+            action_type=norm_action,
+            payload=payload if isinstance(payload, dict) else {},
+            approval_id=approval_id,
+        )
+
+    return {
+        "ok": False,
+        "error": f"Jenis aksi '{action_type}' tidak didukung untuk eksekusi.",
+    }
+
+
+def executor_node(state: AgentState) -> dict[str, Any]:
     """Execute the approved action against PostgreSQL and external APIs."""
-    plan = state["plan"]
-    action_type = plan.get("action_type")
-    payload = plan.get("payload", {})
+    plan = state.get("plan", {})
+    action_type = plan.get("action_type", "unknown")
 
     db = SessionLocal()
     try:
-        if action_type == "publish_store":
-            result = execute_publish_store(
-                db,
-                store_id=state["store_id"],
-                theme_config=payload.get("theme_config", {}),
-            )
-        elif action_type == "promo_post":
-            result = execute_promo_and_post(
-                db,
-                product_id=payload.get("product_id"),
-                promo_price=payload.get("promo_price"),
-                caption=payload.get("caption", ""),
-                image_url=payload.get("image_url"),
-            )
-        else:
-            result = {"executed": True, "action_type": action_type, "payload": payload}
+        result = execute_approved_action(
+            db,
+            store_id=state["store_id"],
+            action_type=action_type,
+            plan=plan,
+        )
     finally:
         db.close()
 

@@ -10,6 +10,15 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def default_notification_prefs() -> dict[str, bool]:
+    return {
+        "new_approval": True,
+        "critical_stock": True,
+        "publish_failed": True,
+        "new_order": True,
+    }
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -75,12 +84,26 @@ class Store(Base):
     promo_tone: Mapped[str] = mapped_column(String(50), default="santai")
     whatsapp_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
     theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    draft_theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    storefront_status: Mapped[str] = mapped_column(String(30), default="draft")  # draft, ready_for_review, published
+    operating_hours: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    max_discount_pct: Mapped[int] = mapped_column(Integer, default=30)
+    default_min_stock: Mapped[int] = mapped_column(Integer, default=5)
+    notification_prefs: Mapped[dict] = mapped_column(JSON, default=default_notification_prefs)
+    last_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     owner: Mapped["User"] = relationship(back_populates="stores")
     products: Mapped[list["Product"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    variants: Mapped[list["ProductVariant"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    orders: Mapped[list["Order"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    promo_schedules: Mapped[list["PromoSchedule"]] = relationship(back_populates="store", cascade="all, delete-orphan")
     approvals: Mapped[list["AgentApproval"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    audit_events: Mapped[list["AuditEvent"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    integrations: Mapped[list["IntegrationConnection"]] = relationship(back_populates="store", cascade="all, delete-orphan")
+    storefront_versions: Mapped[list["StorefrontVersion"]] = relationship(back_populates="store", cascade="all, delete-orphan")
 
 
 class Product(Base):
@@ -90,15 +113,104 @@ class Product(Base):
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
+    sku: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     price: Mapped[int] = mapped_column(Integer)
     promo_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stock: Mapped[int] = mapped_column(Integer, default=0)
     min_stock: Mapped[int] = mapped_column(Integer, default=5)
     sales_count: Mapped[int] = mapped_column(Integer, default=0)
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     store: Mapped["Store"] = relationship(back_populates="products")
+    variants: Mapped[list["ProductVariant"]] = relationship(
+        back_populates="product",
+        cascade="all, delete-orphan",
+        order_by="ProductVariant.id.asc()",
+    )
+    stock_movements: Mapped[list["StockMovement"]] = relationship(back_populates="product", cascade="all, delete-orphan")
+
+
+class ProductVariant(Base):
+    __tablename__ = "product_variants"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    sku: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    price_delta: Mapped[int] = mapped_column(Integer, default=0)
+    stock: Mapped[int] = mapped_column(Integer, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+    store: Mapped["Store"] = relationship(back_populates="variants")
+    product: Mapped["Product"] = relationship(back_populates="variants")
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    order_number: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    channel: Mapped[str] = mapped_column(String(20), default="offline", index=True)  # offline | online
+    status: Mapped[str] = mapped_column(String(20), default="paid", index=True)  # pending | paid | completed | cancelled
+    customer_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    gross_total: Mapped[int] = mapped_column(Integer, default=0)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    store: Mapped["Store"] = relationship(back_populates="orders")
+    created_by: Mapped["User | None"] = relationship()
+    items: Mapped[list["OrderItem"]] = relationship(
+        back_populates="order",
+        cascade="all, delete-orphan",
+        order_by="OrderItem.id.asc()",
+    )
+
+
+class OrderItem(Base):
+    __tablename__ = "order_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    order_id: Mapped[int] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
+    variant_id: Mapped[int | None] = mapped_column(ForeignKey("product_variants.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_name_snapshot: Mapped[str] = mapped_column(String(200))
+    variant_name_snapshot: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    unit_price_snapshot: Mapped[int] = mapped_column(Integer)
+    quantity: Mapped[int] = mapped_column(Integer)
+    subtotal: Mapped[int] = mapped_column(Integer)
+
+    order: Mapped["Order"] = relationship(back_populates="items")
+    product: Mapped["Product | None"] = relationship()
+    variant: Mapped["ProductVariant | None"] = relationship()
+
+
+class PromoSchedule(Base):
+    __tablename__ = "promo_schedules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int | None] = mapped_column(ForeignKey("products.id", ondelete="SET NULL"), nullable=True, index=True)
+    approval_id: Mapped[int | None] = mapped_column(ForeignKey("agent_approvals.id", ondelete="SET NULL"), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(180))
+    channel: Mapped[str] = mapped_column(String(30), default="telegram", index=True)  # telegram | whatsapp_draft | instagram_draft
+    discount_pct: Mapped[int] = mapped_column(Integer, default=0)
+    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)  # draft | pending_approval | approved | published | cancelled
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    store: Mapped["Store"] = relationship(back_populates="promo_schedules")
+    product: Mapped["Product | None"] = relationship()
+    approval: Mapped["AgentApproval | None"] = relationship()
 
 
 class AgentApproval(Base):
@@ -107,11 +219,86 @@ class AgentApproval(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
     thread_id: Mapped[str] = mapped_column(String(120), index=True)
-    action_type: Mapped[str] = mapped_column(String(50))  # publish_store, restock_po, promo_post
+    parent_approval_id: Mapped[int | None] = mapped_column(
+        ForeignKey("agent_approvals.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    proposal_version: Mapped[int] = mapped_column(Integer, default=1)
+    proposal_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    action_type: Mapped[str] = mapped_column(String(50))  # publish_store, restock_po, promo_post, po_draft
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, approved, rejected
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending, approved, rejected, expired
+    execution_status: Mapped[str] = mapped_column(String(30), default="not_started")  # not_started, executing, executed, failed
+    execution_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
     rejection_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 
     store: Mapped["Store"] = relationship(back_populates="approvals")
+
+
+class StockMovement(Base):
+    __tablename__ = "stock_movements"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    delta: Mapped[int] = mapped_column(Integer)
+    stock_before: Mapped[int] = mapped_column(Integer)
+    stock_after: Mapped[int] = mapped_column(Integer)
+    reason_type: Mapped[str] = mapped_column(String(30))  # restock, offline_sale, online_sale, damaged, correction
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+    store: Mapped["Store"] = relationship(back_populates="stock_movements")
+    product: Mapped["Product"] = relationship(back_populates="stock_movements")
+    actor: Mapped["User | None"] = relationship()
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    event_type: Mapped[str] = mapped_column(String(60), index=True)
+    entity_type: Mapped[str] = mapped_column(String(60), index=True)
+    entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    summary: Mapped[str] = mapped_column(String(300))
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+    store: Mapped["Store"] = relationship(back_populates="audit_events")
+    actor: Mapped["User | None"] = relationship()
+
+
+class IntegrationConnection(Base):
+    __tablename__ = "integration_connections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    provider: Mapped[str] = mapped_column(String(40), index=True)  # telegram
+    is_connected: Mapped[bool] = mapped_column(Boolean, default=False)
+    channel_label: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    encrypted_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    channel_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+    store: Mapped["Store"] = relationship(back_populates="integrations")
+
+
+class StorefrontVersion(Base):
+    __tablename__ = "storefront_versions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    version_number: Mapped[int] = mapped_column(Integer)
+    theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
+    published_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+
+    store: Mapped["Store"] = relationship(back_populates="storefront_versions")
+    published_by: Mapped["User | None"] = relationship()

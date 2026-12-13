@@ -2,26 +2,63 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import text
 
 from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
+from app.api.dashboard import router as dashboard_router
+from app.api.integrations import router as integrations_router
+from app.api.orders import analytics_router, router as orders_router
 from app.api.products import router as products_router
+from app.api.promos import router as promos_router
 from app.api.stores import router as stores_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.models import models as _models  # noqa: F401
 
+POSTGRES_SAFE_MIGRATIONS = [
+    # Products
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS category VARCHAR(80)",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS sku VARCHAR(64)",
+    "ALTER TABLE products ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE",
+    # Stores
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS operating_hours VARCHAR(120)",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS max_discount_pct INTEGER NOT NULL DEFAULT 30",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS default_min_stock INTEGER NOT NULL DEFAULT 5",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS notification_prefs JSON NOT NULL DEFAULT '{\"new_approval\": true, \"critical_stock\": true, \"publish_failed\": true, \"new_order\": true}'::json",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS storefront_status VARCHAR(30) NOT NULL DEFAULT 'draft'",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS draft_theme_config JSON NOT NULL DEFAULT '{}'::json",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS last_published_at TIMESTAMPTZ",
+    "UPDATE stores SET storefront_status = 'published' WHERE is_published = TRUE AND storefront_status = 'draft'",
+    # Agent approvals
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS parent_approval_id INTEGER REFERENCES agent_approvals(id) ON DELETE SET NULL",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS proposal_version INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS proposal_hash VARCHAR(64)",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS execution_status VARCHAR(30) NOT NULL DEFAULT 'not_started'",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS execution_result JSON",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120)",
+    "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
+]
+
+
+def _run_safe_schema_migrations() -> None:
+    Base.metadata.create_all(bind=engine)
+    if engine.dialect.name == "postgresql":
+        with engine.begin() as conn:
+            for stmt in POSTGRES_SAFE_MIGRATIONS:
+                conn.execute(text(stmt))
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    _run_safe_schema_migrations()
     yield
 
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     description="Backend & Agentic AI Orchestration for Pranatara",
-    version="0.1.0",
+    version="0.3.0",
     lifespan=lifespan,
 )
 
@@ -42,6 +79,11 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(stores_router)
 app.include_router(products_router)
+app.include_router(orders_router)
+app.include_router(analytics_router)
+app.include_router(promos_router)
+app.include_router(dashboard_router)
+app.include_router(integrations_router)
 app.include_router(agent_router)
 
 

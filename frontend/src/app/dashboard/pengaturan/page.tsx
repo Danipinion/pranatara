@@ -1,11 +1,32 @@
 "use client";
 
-import { useState } from "react";
-import { Save } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Bell,
+  CheckCircle2,
+  MapPin,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Send,
+  SlidersHorizontal,
+  Store,
+  Unlink,
+} from "lucide-react";
 import { toast } from "sonner";
 import { useDashboard } from "@/components/providers/DashboardContext";
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup } from "@/components/ui/radio-group";
@@ -18,37 +39,189 @@ import {
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { apiFetch } from "@/lib/api";
+import {
+  apiFetch,
+  type IntegrationsState,
+  type NotificationPrefs,
+  type StoreProfile,
+} from "@/lib/api";
 
-export default function PengaturanPage() {
-  const { store, refreshWorkspace } = useDashboard();
-  const [saving, setSaving] = useState(false);
+interface StoreFormState {
+  name: string;
+  sector: "kuliner" | "ritel" | "jasa";
+  description: string;
+  province: string;
+  city: string;
+  address: string;
+  whatsapp_number: string;
+  operating_hours: string;
+  scale: "mikro" | "kecil" | "menengah";
+  target_audience: string;
+  promo_tone: "santai" | "profesional" | "promo_hemat";
+  max_discount_pct: string;
+  default_min_stock: string;
+  notification_prefs: NotificationPrefs;
+}
 
-  const [form, setForm] = useState({
+const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+  new_approval: true,
+  critical_stock: true,
+  publish_failed: true,
+  new_order: true,
+};
+
+function buildInitialForm(store: StoreProfile | null): StoreFormState {
+  const sector =
+    store?.sector === "kuliner" || store?.sector === "ritel" || store?.sector === "jasa"
+      ? store.sector
+      : "kuliner";
+  const scale =
+    store?.scale === "mikro" || store?.scale === "kecil" || store?.scale === "menengah"
+      ? store.scale
+      : "mikro";
+  const promoTone =
+    store?.promo_tone === "santai" ||
+    store?.promo_tone === "profesional" ||
+    store?.promo_tone === "promo_hemat"
+      ? store.promo_tone
+      : "santai";
+
+  return {
     name: store?.name || "",
-    sector: (store?.sector as "kuliner" | "ritel" | "jasa") || "kuliner",
+    sector,
     description: store?.description || "",
     province: store?.province || "",
     city: store?.city || "",
     address: store?.address || "",
     whatsapp_number: store?.whatsapp_number || "",
-    scale: (store?.scale as "mikro" | "kecil" | "menengah") || "mikro",
+    operating_hours: store?.operating_hours || "",
+    scale,
     target_audience: store?.target_audience || "",
-    promo_tone: (store?.promo_tone as "santai" | "profesional" | "promo_hemat") || "santai",
-  });
+    promo_tone: promoTone,
+    max_discount_pct: String(store?.max_discount_pct ?? 30),
+    default_min_stock: String(store?.default_min_stock ?? 5),
+    notification_prefs: {
+      new_approval:
+        store?.notification_prefs?.new_approval ?? DEFAULT_NOTIFICATION_PREFS.new_approval,
+      critical_stock:
+        store?.notification_prefs?.critical_stock ?? DEFAULT_NOTIFICATION_PREFS.critical_stock,
+      publish_failed:
+        store?.notification_prefs?.publish_failed ?? DEFAULT_NOTIFICATION_PREFS.publish_failed,
+      new_order:
+        store?.notification_prefs?.new_order ?? DEFAULT_NOTIFICATION_PREFS.new_order,
+    },
+  };
+}
+
+function formatDateTimeId(value: string | null | undefined): string {
+  if (!value) return "Belum diverifikasi";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Belum diverifikasi";
+  return `${date.toLocaleString("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  })} WIB`;
+}
+
+export default function PengaturanPage() {
+  const { store, refreshWorkspace } = useDashboard();
+  const [saving, setSaving] = useState(false);
+
+  const initialForm = useMemo(() => buildInitialForm(store), [store]);
+  const [form, setForm] = useState<StoreFormState>(initialForm);
+
+  // Sync form when store updates externally (e.g., after save)
+  useEffect(() => {
+    setForm(buildInitialForm(store));
+  }, [store]);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(form) !== JSON.stringify(initialForm),
+    [form, initialForm]
+  );
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [isDirty]);
+
+  // Telegram Integration state
+  const [integrations, setIntegrations] = useState<IntegrationsState | null>(null);
+  const [loadingIntegrations, setLoadingIntegrations] = useState(true);
+  const [integrationsError, setIntegrationsError] = useState<string | null>(null);
+  const [botToken, setBotToken] = useState("");
+  const [channelId, setChannelId] = useState("");
+  const [channelLabel, setChannelLabel] = useState("");
+  const [connectingTelegram, setConnectingTelegram] = useState(false);
+  const [testingTelegram, setTestingTelegram] = useState(false);
+  const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(false);
+  const [disconnectingTelegram, setDisconnectingTelegram] = useState(false);
+
+  const loadIntegrations = useCallback(async () => {
+    if (!store) {
+      setLoadingIntegrations(false);
+      return;
+    }
+    setIntegrationsError(null);
+    try {
+      const data = await apiFetch<IntegrationsState>("/api/v1/integrations", {}, true);
+      setIntegrations(data);
+      if (data.telegram.channel_id) {
+        setChannelId(data.telegram.channel_id);
+      }
+      if (data.telegram.channel_label) {
+        setChannelLabel(data.telegram.channel_label);
+      }
+    } catch (err) {
+      setIntegrationsError(
+        err instanceof Error ? err.message : "Gagal memuat status integrasi kanal."
+      );
+    } finally {
+      setLoadingIntegrations(false);
+    }
+  }, [store]);
+
+  useEffect(() => {
+    loadIntegrations();
+  }, [loadIntegrations]);
 
   if (!store) {
     return (
       <Alert
         variant="info"
         title="Pengaturan Toko Tidak Tersedia"
-        description="Halaman pengaturan usaha khusus untuk akun pemilik UMKM (merchant)."
+        description="Halaman pengaturan usaha khusus untuk akun pemilik UMKM."
       />
     );
   }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    const maxDiscount = Number.parseInt(form.max_discount_pct, 10);
+    const defaultMinStock = Number.parseInt(form.default_min_stock, 10);
+
+    if (form.name.trim().length < 2) {
+      toast.error("Nama usaha minimal 2 karakter.");
+      return;
+    }
+    if (Number.isNaN(maxDiscount) || maxDiscount < 0 || maxDiscount > 90) {
+      toast.error("Batas maksimal diskon harus antara 0% sampai 90%.");
+      return;
+    }
+    if (Number.isNaN(defaultMinStock) || defaultMinStock < 0) {
+      toast.error("Stok minimum default tidak boleh negatif.");
+      return;
+    }
+
     setSaving(true);
     try {
       await apiFetch(
@@ -59,19 +232,23 @@ export default function PengaturanPage() {
             name: form.name.trim(),
             sector: form.sector,
             description: form.description.trim() || null,
-            province: form.province.trim(),
-            city: form.city.trim(),
-            address: form.address.trim(),
+            province: form.province.trim() || null,
+            city: form.city.trim() || null,
+            address: form.address.trim() || null,
             whatsapp_number: form.whatsapp_number.trim() || null,
+            operating_hours: form.operating_hours.trim() || null,
             scale: form.scale,
             target_audience: form.target_audience.trim() || null,
             promo_tone: form.promo_tone,
+            max_discount_pct: maxDiscount,
+            default_min_stock: defaultMinStock,
+            notification_prefs: form.notification_prefs,
           }),
         },
         true
       );
       await refreshWorkspace();
-      toast.success("Pengaturan toko berhasil disimpan.");
+      toast.success("Perubahan pengaturan usaha berhasil disimpan.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menyimpan pengaturan.");
     } finally {
@@ -79,159 +256,694 @@ export default function PengaturanPage() {
     }
   };
 
+  const handleReset = () => {
+    setForm(initialForm);
+    toast.info("Perubahan yang belum disimpan dibatalkan.");
+  };
+
+  const handleConnectTelegram = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (botToken.trim().length < 10 || channelId.trim().length < 2) {
+      toast.error("Token bot (minimal 10 karakter) dan ID channel Telegram wajib diisi.");
+      return;
+    }
+    setConnectingTelegram(true);
+    try {
+      await apiFetch(
+        "/api/v1/integrations/telegram/connect",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            bot_token: botToken.trim(),
+            channel_id: channelId.trim(),
+            channel_label: channelLabel.trim() || null,
+          }),
+        },
+        true
+      );
+      // Never retain raw token in state after saving
+      setBotToken("");
+      toast.success("Koneksi kanal Telegram berhasil disimpan.");
+      await loadIntegrations();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyambungkan Telegram.");
+    } finally {
+      setConnectingTelegram(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTestingTelegram(true);
+    try {
+      const resp = await apiFetch<{
+        sent?: boolean;
+        detail?: string;
+        message?: string;
+        message_id?: number | null;
+      }>(
+        "/api/v1/integrations/telegram/test",
+        { method: "POST" },
+        true
+      );
+      if (resp.sent === false) {
+        toast.error(resp.detail || resp.message || "Tes koneksi Telegram gagal.");
+      } else {
+        const suffix = resp.message_id ? ` (ID Pesan: ${resp.message_id})` : "";
+        toast.success(
+          `${resp.detail || resp.message || "Pesan uji coba berhasil dikirim ke Telegram."}${suffix}`
+        );
+      }
+      await loadIntegrations();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Tes koneksi Telegram gagal.");
+    } finally {
+      setTestingTelegram(false);
+    }
+  };
+
+  const handleConfirmDisconnect = async () => {
+    setDisconnectingTelegram(true);
+    try {
+      await apiFetch("/api/v1/integrations/telegram", { method: "DELETE" }, true);
+      setBotToken("");
+      setChannelId("");
+      setChannelLabel("");
+      setDisconnectDialogOpen(false);
+      toast.success("Koneksi kanal Telegram telah diputuskan.");
+      await loadIntegrations();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal memutuskan koneksi Telegram.");
+    } finally {
+      setDisconnectingTelegram(false);
+    }
+  };
+
+  const telegram = integrations?.telegram;
+
   return (
-    <div className="space-y-8">
-      <header className="space-y-1 border-b border-[#dcd4be] pb-6">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Pengaturan Usaha</h1>
-        <p className="text-sm text-[#586e75]">
-          Perbarui identitas toko, alamat, dan preferensi memori jangka panjang agen AI Anda.
-        </p>
+    <div className="space-y-8 max-w-4xl">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#dcd4be] pb-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#073642]">
+            Pengaturan Usaha
+          </h1>
+          <p className="text-sm text-[#586e75]">
+            Kelola profil toko, kontak, batasan preferensi agen AI, serta sambungan kanal promosi Anda.
+          </p>
+        </div>
+        {isDirty && (
+          <Badge
+            variant="outline"
+            className="rounded-md bg-[#856400]/15 text-[#856400] border-[#856400]/30 px-3 py-1 text-xs self-start"
+          >
+            Ada perubahan belum disimpan
+          </Badge>
+        )}
       </header>
 
-      <form
-        onSubmit={handleSave}
-        className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-6 sm:p-8 space-y-6 max-w-3xl"
-      >
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="set-name">Nama Usaha</Label>
-            <Input
-              id="set-name"
-              required
-              value={form.name}
-              onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-              placeholder="Nama usaha"
-              className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-            />
+      <form onSubmit={handleSave} className="space-y-6">
+        {/* Section 1: Profil Usaha */}
+        <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
+            <Store className="h-5 w-5 text-[#b54012]" />
+            <div>
+              <h2 className="text-base font-semibold text-[#073642]">Profil Usaha</h2>
+              <p className="text-xs text-[#586e75]">
+                Identitas dasar yang tampil di toko web dan dipahami oleh agen AI.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="set-name">Nama Usaha</Label>
+              <Input
+                id="set-name"
+                required
+                value={form.name}
+                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Nama usaha Anda"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label>Sektor Usaha</Label>
+              <Select
+                value={form.sector}
+                onValueChange={(v) =>
+                  setForm((p) => ({
+                    ...p,
+                    sector: (v as "kuliner" | "ritel" | "jasa") || "kuliner",
+                  }))
+                }
+              >
+                <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
+                  <SelectItem value="kuliner">Kuliner</SelectItem>
+                  <SelectItem value="ritel">Ritel / Toko</SelectItem>
+                  <SelectItem value="jasa">Jasa Lokal</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Skala Usaha</Label>
+              <Select
+                value={form.scale}
+                onValueChange={(v) =>
+                  setForm((p) => ({
+                    ...p,
+                    scale: (v as "mikro" | "kecil" | "menengah") || "mikro",
+                  }))
+                }
+              >
+                <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
+                  <SelectItem value="mikro">Usaha Mikro</SelectItem>
+                  <SelectItem value="kecil">Usaha Kecil</SelectItem>
+                  <SelectItem value="menengah">Usaha Menengah</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="set-aud">Target Pembeli</Label>
+              <Input
+                id="set-aud"
+                value={form.target_audience}
+                onChange={(e) => setForm((p) => ({ ...p, target_audience: e.target.value }))}
+                placeholder="Contoh: Warga sekitar, mahasiswa, keluarga"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
           </div>
 
           <div className="space-y-2">
-            <Label>Sektor Usaha</Label>
-            <Select
-              value={form.sector}
+            <Label htmlFor="set-desc">Deskripsi Usaha</Label>
+            <Textarea
+              id="set-desc"
+              rows={2}
+              value={form.description}
+              onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+              placeholder="Ceritakan produk atau layanan utama usaha Anda..."
+              className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
+            />
+          </div>
+        </section>
+
+        {/* Section 2: Lokasi & Kontak */}
+        <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
+            <MapPin className="h-5 w-5 text-[#1b6e68]" />
+            <div>
+              <h2 className="text-base font-semibold text-[#073642]">Lokasi & Kontak</h2>
+              <p className="text-xs text-[#586e75]">
+                Informasi lokasi, nomor pemesanan, dan jam operasional toko.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="set-prov">Provinsi</Label>
+              <Input
+                id="set-prov"
+                value={form.province}
+                onChange={(e) => setForm((p) => ({ ...p, province: e.target.value }))}
+                placeholder="Nama provinsi"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="set-city">Kota / Kabupaten</Label>
+              <Input
+                id="set-city"
+                value={form.city}
+                onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
+                placeholder="Nama kota atau kabupaten"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="set-wa">Nomor WhatsApp</Label>
+              <Input
+                id="set-wa"
+                type="tel"
+                value={form.whatsapp_number}
+                onChange={(e) => setForm((p) => ({ ...p, whatsapp_number: e.target.value }))}
+                placeholder="08xxxxxxxxxx"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="set-hours">Jam Operasional</Label>
+              <Input
+                id="set-hours"
+                value={form.operating_hours}
+                onChange={(e) => setForm((p) => ({ ...p, operating_hours: e.target.value }))}
+                placeholder="Contoh: Senin - Sabtu, 08.00 - 20.00 WIB"
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="set-addr">Alamat Lengkap</Label>
+            <Textarea
+              id="set-addr"
+              rows={2}
+              value={form.address}
+              onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
+              placeholder="Nama jalan, nomor, patokan sekitar..."
+              className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
+            />
+          </div>
+        </section>
+
+        {/* Section 3: Preferensi Agen AI */}
+        <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
+            <SlidersHorizontal className="h-5 w-5 text-[#596b00]" />
+            <div>
+              <h2 className="text-base font-semibold text-[#073642]">Preferensi Agen AI</h2>
+              <p className="text-xs text-[#586e75]">
+                Atur gaya bahasa dan batas aman agar usulan agen sesuai aturan usaha Anda.
+              </p>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <Label>Gaya Bahasa Promosi</Label>
+            <RadioGroup
+              name="settings-promo-tone"
+              value={form.promo_tone}
               onValueChange={(v) =>
-                setForm((p) => ({ ...p, sector: (v as "kuliner" | "ritel" | "jasa") || "kuliner" }))
+                setForm((p) => ({
+                  ...p,
+                  promo_tone: v as "santai" | "profesional" | "promo_hemat",
+                }))
               }
+              options={[
+                { value: "santai", label: "Santai dan Akrab" },
+                { value: "profesional", label: "Profesional dan Informatif" },
+                { value: "promo_hemat", label: "Fokus Diskon dan Hemat" },
+              ]}
+            />
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2 pt-2">
+            <div className="space-y-2">
+              <Label htmlFor="set-max-discount">Batas Maksimal Diskon (%)</Label>
+              <Input
+                id="set-max-discount"
+                type="number"
+                min={0}
+                max={90}
+                value={form.max_discount_pct}
+                onChange={(e) => setForm((p) => ({ ...p, max_discount_pct: e.target.value }))}
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+              <p className="text-xs text-[#586e75]">
+                Agen tidak akan mengusulkan potongan harga melebihi batas ini.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="set-min-stock">Stok Minimum Default (pcs)</Label>
+              <Input
+                id="set-min-stock"
+                type="number"
+                min={0}
+                value={form.default_min_stock}
+                onChange={(e) => setForm((p) => ({ ...p, default_min_stock: e.target.value }))}
+                className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+              />
+              <p className="text-xs text-[#586e75]">
+                Dipakai sebagai acuan awal peringatan stok menipis untuk produk baru.
+              </p>
+            </div>
+          </div>
+        </section>
+
+        {/* Section 4: Preferensi Notifikasi */}
+        <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+          <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
+            <Bell className="h-5 w-5 text-[#856400]" />
+            <div>
+              <h2 className="text-base font-semibold text-[#073642]">
+                Preferensi Notifikasi
+              </h2>
+              <p className="text-xs text-[#586e75]">
+                Pilih jenis pemberitahuan penting yang ingin Anda pantau di ruang kerja toko.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-1 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-2">
+            <Checkbox
+              id="notif-new-approval"
+              checked={form.notification_prefs.new_approval}
+              onCheckedChange={(checked) =>
+                setForm((p) => ({
+                  ...p,
+                  notification_prefs: {
+                    ...p.notification_prefs,
+                    new_approval: checked,
+                  },
+                }))
+              }
+              label="Usulan persetujuan agen baru"
+              description="Ingatkan saat agen menyiapkan usulan promo, restok, atau publikasi yang menunggu keputusan."
+            />
+
+            <Checkbox
+              id="notif-critical-stock"
+              checked={form.notification_prefs.critical_stock}
+              onCheckedChange={(checked) =>
+                setForm((p) => ({
+                  ...p,
+                  notification_prefs: {
+                    ...p.notification_prefs,
+                    critical_stock: checked,
+                  },
+                }))
+              }
+              label="Peringatan stok kritis"
+              description="Ingatkan saat stok produk habis (0) atau turun di bawah batas minimum."
+            />
+
+            <Checkbox
+              id="notif-publish-failed"
+              checked={form.notification_prefs.publish_failed}
+              onCheckedChange={(checked) =>
+                setForm((p) => ({
+                  ...p,
+                  notification_prefs: {
+                    ...p.notification_prefs,
+                    publish_failed: checked,
+                  },
+                }))
+              }
+              label="Kegagalan publikasi toko atau promo"
+              description="Ingatkan segera bila penerbitan toko web atau pengiriman promo gagal dieksekusi."
+            />
+
+            <Checkbox
+              id="notif-new-order"
+              checked={form.notification_prefs.new_order}
+              onCheckedChange={(checked) =>
+                setForm((p) => ({
+                  ...p,
+                  notification_prefs: {
+                    ...p.notification_prefs,
+                    new_order: checked,
+                  },
+                }))
+              }
+              label="Pesanan / transaksi baru tercatat"
+              description="Ingatkan ketika transaksi kasir offline atau pesanan online baru berhasil dicatat."
+            />
+          </div>
+        </section>
+
+        {/* Save / Cancel Bar */}
+        <div className="rounded-lg border border-[#dcd4be] bg-[#eee8d5]/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs sm:text-sm text-[#073642]">
+            {isDirty
+              ? "Anda memiliki perubahan pengaturan yang belum disimpan."
+              : "Semua pengaturan usaha sudah tersimpan."}
+          </p>
+          <div className="flex flex-wrap gap-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!isDirty || saving}
+              onClick={handleReset}
+              className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
             >
-              <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
-                <SelectItem value="kuliner">Kuliner</SelectItem>
-                <SelectItem value="ritel">Ritel / Toko</SelectItem>
-                <SelectItem value="jasa">Jasa Lokal</SelectItem>
-              </SelectContent>
-            </Select>
+              <RotateCcw className="h-4 w-4 mr-2" />
+              Batal
+            </Button>
+            <Button
+              type="submit"
+              disabled={!isDirty || saving}
+              className="min-h-11 px-6 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
+            >
+              {saving ? (
+                <>
+                  <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
+                  Menyimpan...
+                </>
+              ) : (
+                <>
+                  <Save className="h-4 w-4 mr-2" />
+                  Simpan Perubahan
+                </>
+              )}
+            </Button>
           </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="set-desc">Deskripsi Usaha</Label>
-          <Textarea
-            id="set-desc"
-            rows={2}
-            value={form.description}
-            onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-            placeholder="Deskripsi singkat..."
-            className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
-          />
-        </div>
-
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="set-prov">Provinsi</Label>
-            <Input
-              id="set-prov"
-              value={form.province}
-              onChange={(e) => setForm((p) => ({ ...p, province: e.target.value }))}
-              placeholder="Provinsi"
-              className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="set-city">Kota / Kabupaten</Label>
-            <Input
-              id="set-city"
-              value={form.city}
-              onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
-              placeholder="Kota / Kabupaten"
-              className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="set-addr">Alamat Lengkap</Label>
-          <Textarea
-            id="set-addr"
-            rows={2}
-            value={form.address}
-            onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
-            placeholder="Alamat lengkap..."
-            className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
-          />
-        </div>
-
-        <div className="grid gap-5 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="set-wa">Nomor WhatsApp</Label>
-            <Input
-              id="set-wa"
-              type="tel"
-              value={form.whatsapp_number}
-              onChange={(e) => setForm((p) => ({ ...p, whatsapp_number: e.target.value }))}
-              placeholder="08xxxxxxxxxx"
-              className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="set-aud">Target Pembeli</Label>
-            <Input
-              id="set-aud"
-              value={form.target_audience}
-              onChange={(e) => setForm((p) => ({ ...p, target_audience: e.target.value }))}
-              placeholder="Target pembeli"
-              className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2 pt-2 border-t border-[#dcd4be]">
-          <Label>Gaya Bahasa Promosi Agen AI</Label>
-          <RadioGroup
-            name="settings-promo-tone"
-            value={form.promo_tone}
-            onValueChange={(v) =>
-              setForm((p) => ({ ...p, promo_tone: v as "santai" | "profesional" | "promo_hemat" }))
-            }
-            options={[
-              { value: "santai", label: "Santai dan Akrab" },
-              { value: "profesional", label: "Profesional dan Informatif" },
-              { value: "promo_hemat", label: "Fokus Diskon dan Hemat" },
-            ]}
-          />
-        </div>
-
-        <div className="pt-2">
-          <Button
-            type="submit"
-            disabled={saving}
-            className="min-h-11 px-6 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
-          >
-            {saving ? (
-              <>
-                <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
-                Menyimpan...
-              </>
-            ) : (
-              <>
-                <Save className="h-4 w-4 mr-2" />
-                Simpan Pengaturan
-              </>
-            )}
-          </Button>
         </div>
       </form>
+
+      {/* Section 4: Koneksi Kanal Telegram */}
+      <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#dcd4be] pb-3">
+          <div className="flex items-center gap-2.5">
+            <Send className="h-5 w-5 text-[#1b6e68]" />
+            <div>
+              <h2 className="text-base font-semibold text-[#073642]">
+                Koneksi Kanal Telegram
+              </h2>
+              <p className="text-xs text-[#586e75]">
+                Sambungkan bot dan channel Telegram untuk mengirim promosi setelah Anda menyetujuinya.
+              </p>
+            </div>
+          </div>
+
+          {!loadingIntegrations && telegram && (
+            <Badge
+              variant="outline"
+              className={`rounded-md px-2.5 py-1 text-xs font-medium self-start sm:self-center ${
+                telegram.connected
+                  ? "bg-[#596b00]/15 text-[#596b00] border-[#596b00]/30"
+                  : "bg-[#856400]/15 text-[#856400] border-[#856400]/30"
+              }`}
+            >
+              {telegram.connected ? "Tersambung" : "Belum Tersambung"}
+            </Badge>
+          )}
+        </div>
+
+        {loadingIntegrations ? (
+          <div className="py-6 flex items-center gap-3 text-sm text-[#586e75]">
+            <Spinner size="sm" />
+            Memuat status koneksi Telegram...
+          </div>
+        ) : integrationsError ? (
+          <div className="space-y-3">
+            <Alert
+              variant="error"
+              title="Gagal Memuat Status Telegram"
+              description={integrationsError}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setLoadingIntegrations(true);
+                loadIntegrations();
+              }}
+              className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642]"
+            >
+              <RefreshCw className="h-4 w-4 mr-2" />
+              Coba Lagi
+            </Button>
+          </div>
+        ) : (
+          <>
+            {telegram?.connected && (
+              <div className="rounded-lg border border-[#596b00]/30 bg-[#596b00]/10 p-4 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 text-xs sm:text-sm text-[#073642]">
+                    <p className="font-semibold text-[#596b00] inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Channel Telegram Aktif
+                    </p>
+                    <p>
+                      <span className="text-[#586e75]">Label: </span>
+                      <span className="font-medium">
+                        {telegram.channel_label || "Channel Promosi"}
+                      </span>
+                      {" | "}
+                      <span className="text-[#586e75]">ID Channel: </span>
+                      <span className="font-mono font-medium">
+                        {telegram.channel_id || "-"}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[#586e75]">
+                      Verifikasi terakhir: {formatDateTimeId(telegram.last_verified_at)}. Demi keamanan, token bot disimpan terenkripsi dan tidak pernah ditampilkan kembali.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={testingTelegram}
+                      onClick={handleTestTelegram}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5]"
+                    >
+                      {testingTelegram ? (
+                        <>
+                          <Spinner size="sm" className="mr-2" />
+                          Mengirim tes...
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-4 w-4 mr-2" />
+                          Tes Koneksi
+                        </>
+                      )}
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDisconnectDialogOpen(true)}
+                      className="min-h-11 px-4 rounded-md border-[#be2523]/40 bg-[#fefbf3] text-[#be2523] hover:bg-[#be2523]/10"
+                    >
+                      <Unlink className="h-4 w-4 mr-2" />
+                      Putuskan
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleConnectTelegram} className="space-y-4">
+              <p className="text-xs text-[#586e75]">
+                {telegram?.connected
+                  ? "Ingin mengganti bot atau channel Telegram? Masukkan detail baru di bawah ini."
+                  : "Masukkan token BotFather dan ID channel tujuan agar agen dapat mengirim promosi setelah disetujui."}
+              </p>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-2 sm:col-span-2">
+                  <Label htmlFor="tg-token">Token Bot Telegram</Label>
+                  <Input
+                    id="tg-token"
+                    type="password"
+                    autoComplete="new-password"
+                    value={botToken}
+                    onChange={(e) => setBotToken(e.target.value)}
+                    placeholder={
+                      telegram?.connected
+                        ? "Masukkan token baru jika ingin mengganti"
+                        : "Token dari BotFather"
+                    }
+                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="tg-channel-id">ID atau Username Channel</Label>
+                  <Input
+                    id="tg-channel-id"
+                    value={channelId}
+                    onChange={(e) => setChannelId(e.target.value)}
+                    placeholder="@namachannel atau -100..."
+                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="tg-label">Label Channel (Opsional)</Label>
+                  <Input
+                    id="tg-label"
+                    value={channelLabel}
+                    onChange={(e) => setChannelLabel(e.target.value)}
+                    placeholder="Contoh: Info Promo Toko"
+                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Button
+                  type="submit"
+                  disabled={connectingTelegram || !botToken.trim() || !channelId.trim()}
+                  className="min-h-11 px-5 rounded-md bg-[#1b6e68] text-[#fdf6e3] hover:bg-[#1b6e68]/90"
+                >
+                  {connectingTelegram ? (
+                    <>
+                      <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
+                      Memverifikasi & Menyimpan...
+                    </>
+                  ) : (
+                    <>
+                      <Send className="h-4 w-4 mr-2" />
+                      {telegram?.connected ? "Perbarui Koneksi Telegram" : "Sambungkan Telegram"}
+                    </>
+                  )}
+                </Button>
+              </div>
+            </form>
+          </>
+        )}
+      </section>
+
+      {/* Disconnect Telegram Confirmation Dialog */}
+      <Dialog
+        open={disconnectDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !disconnectingTelegram) setDisconnectDialogOpen(false);
+        }}
+      >
+        <DialogContent className="bg-[#fefbf3] border border-[#dcd4be] text-[#073642] sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-[#073642]">
+              Putuskan Koneksi Telegram?
+            </DialogTitle>
+            <DialogDescription className="text-[#586e75]">
+              Token bot tersimpan akan dihapus dan agen tidak lagi dapat mengirim pesan promosi ke channel Telegram sampai Anda menyambungkannya kembali.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="bg-[#eee8d5]/60 border-t border-[#dcd4be]">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={disconnectingTelegram}
+              onClick={() => setDisconnectDialogOpen(false)}
+              className="min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642]"
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={disconnectingTelegram}
+              onClick={handleConfirmDisconnect}
+              className="min-h-11 rounded-md bg-[#be2523] text-[#fdf6e3] hover:bg-[#be2523]/90"
+            >
+              {disconnectingTelegram ? (
+                <>
+                  <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
+                  Memutuskan...
+                </>
+              ) : (
+                "Ya, Putuskan Koneksi"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
