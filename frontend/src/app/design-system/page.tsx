@@ -48,7 +48,7 @@ export default function DesignSystemPage() {
 
         {/* Bento Grid Row 1: Buttons + Tags & Badges */}
         <div className="grid gap-5 md:grid-cols-2">
-          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="pb-3">
               <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
                 Buttons
@@ -94,7 +94,7 @@ export default function DesignSystemPage() {
             </CardContent>
           </Card>
 
-          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="pb-3">
               <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
                 Tags & Badges
@@ -128,7 +128,7 @@ export default function DesignSystemPage() {
 
         {/* Bento Grid Row 2: Search & Inputs + Segmented Controls & Info Block */}
         <div className="grid gap-5 md:grid-cols-3">
-          <Card className="md:col-span-2 rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="md:col-span-2 rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="pb-3">
               <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
                 Inputs & Search
@@ -136,12 +136,12 @@ export default function DesignSystemPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="relative flex items-center">
-                <Search className="h-4 w-4 text-[#586e75] absolute left-4" />
+                <Search className="h-4 w-4 text-[#586e75] absolute left-3.5" />
                 <Input
                   placeholder="Cari produk atau riwayat aksi agen..."
-                  className="rounded-full pl-10 pr-24 bg-[#fdf6e3] border-[#e2dcc8]"
+                  className="rounded-lg pl-10 pr-20 bg-[#fdf6e3] border-[#e2dcc8]"
                 />
-                <span className="absolute right-2 rounded-full bg-[#eee8d5] text-[#073642] text-xs font-medium px-3 py-1">
+                <span className="absolute right-2 rounded-md bg-[#eee8d5] text-[#073642] text-xs font-medium px-2.5 py-1">
                   Filter
                 </span>
               </div>
@@ -172,7 +172,7 @@ export default function DesignSystemPage() {
           </Card>
 
           <div className="space-y-5">
-            <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
               <CardHeader className="pb-3">
                 <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
                   Segmented Control
@@ -198,7 +198,7 @@ export default function DesignSystemPage() {
               </CardContent>
             </Card>
 
-            <Card className="rounded-2xl border-[#e2dcc8] bg-[#eee8d5]/60 shadow-xs">
+            <Card className="rounded-xl border-[#e2dcc8] bg-[#eee8d5]/60 shadow-none">
               <CardContent className="pt-5 flex items-start gap-2.5 text-xs text-[#586e75]">
                 <CheckCircle2 className="h-4 w-4 text-[#2aa198] shrink-0 mt-0.5" />
                 <p>
@@ -211,7 +211,7 @@ export default function DesignSystemPage() {
 
         {/* Bento Grid Row 3: Dashboard KPIs */}
         <div className="grid gap-4 sm:grid-cols-3">
-          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-[#586e75]">Total Produk</CardTitle>
               <Package className="h-4 w-4 text-[#2aa198]" />
@@ -221,7 +221,7 @@ export default function DesignSystemPage() {
               <p className="text-xs text-[#cb4b16]">3 stok menipis</p>
             </CardContent>
           </Card>
-          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-[#586e75]">Toko Publik</CardTitle>
               <Store className="h-4 w-4 text-[#268bd2]" />
@@ -231,7 +231,7 @@ export default function DesignSystemPage() {
               <p className="text-xs text-[#586e75]">/toko/kopi-nusantara</p>
             </CardContent>
           </Card>
-          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+          <Card className="rounded-xl border-[#e2dcc8] bg-[#fefbf3] shadow-none">
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-xs font-medium text-[#586e75]">Persetujuan Agen</CardTitle>
               <Bot className="h-4 w-4 text-[#cb4b16]" />
