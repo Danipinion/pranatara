@@ -38,6 +38,11 @@ export interface UserProfile {
   avatar_url?: string | null;
   has_store: boolean;
   is_verified?: boolean;
+  has_password?: boolean;
+  has_google?: boolean;
+  require_login_otp?: boolean;
+  session_timeout_minutes?: number;
+  password_changed_at?: string | null;
   created_at: string;
 }
 
@@ -453,26 +458,76 @@ export function clearTokens() {
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function refreshSessionOnce(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        clearTokens();
+        return false;
+      }
+      const data = (await res.json()) as TokenResponse;
+      saveTokens(data);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
   withAuth = false
 ): Promise<T> {
-  const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
-    headers.set("Content-Type", "application/json");
-  }
-  if (withAuth) {
-    const token = getAccessToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+  const buildHeaders = (): Headers => {
+    const headers = new Headers(options.headers);
+    if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
+      headers.set("Content-Type", "application/json");
+    }
+    if (withAuth) {
+      const token = getAccessToken();
+      if (token) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
+    }
+    return headers;
+  };
+
+  let res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers: buildHeaders(),
+  });
+
+  if (
+    res.status === 401 &&
+    withAuth &&
+    path !== "/api/v1/auth/refresh" &&
+    path !== "/api/v1/auth/logout" &&
+    getRefreshToken()
+  ) {
+    const refreshed = await refreshSessionOnce();
+    if (refreshed) {
+      res = await fetch(`${API_BASE_URL}${path}`, {
+        ...options,
+        headers: buildHeaders(),
+      });
     }
   }
-
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
 
   if (!res.ok) {
     let message = `Permintaan gagal (${res.status})`;

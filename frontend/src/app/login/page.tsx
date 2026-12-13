@@ -59,12 +59,18 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
     try {
-      const challenge = await apiFetch<OTPChallengeResponse>("/api/v1/auth/login", {
+      const resp = await apiFetch<OTPChallengeResponse | TokenResponse>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify(values),
       });
-      toast.success(challenge.message);
-      router.push(`/verify-otp?key=${encodeURIComponent(challenge.challenge_id)}`);
+      if ("access_token" in resp) {
+        saveTokens(resp);
+        toast.success("Berhasil masuk ke akun Anda.");
+        await redirectAfterAuth();
+        return;
+      }
+      toast.success(resp.message);
+      router.push(`/verify-otp?key=${encodeURIComponent(resp.challenge_id)}`);
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Gagal masuk ke akun.");
     }

@@ -1,3 +1,5 @@
+import logging
+import math
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -16,10 +18,13 @@ from app.core.security import (
     get_current_user,
     hash_password,
     hash_token,
+    resolve_inactivity_timeout_minutes,
     verify_password,
 )
 from app.models.models import AuditEvent, EmailOTP, User, UserSession
 from app.schemas.auth import (
+    ChangePasswordRequest,
+    ChangePasswordResponse,
     GoogleAuthRequest,
     LoginRequest,
     OTPChallengeResponse,
@@ -27,6 +32,7 @@ from app.schemas.auth import (
     RefreshRequest,
     RegisterRequest,
     ResendOTPRequest,
+    SecurityPreferencesUpdateRequest,
     SessionResponse,
     TokenResponse,
     UserResponse,
@@ -43,11 +49,68 @@ ALLOWED_AVATAR_TYPES = {
 }
 MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 5 MB
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
 
+def _format_device_name(raw_user_agent: str | None) -> str:
+    ua = (raw_user_agent or "").strip()
+    if not ua or ua == "Unknown Device":
+        return "Perangkat Browser"
+
+    lower = ua.lower()
+    # Preserve already formatted friendly device labels (e.g. "Chrome di Linux")
+    if "mozilla/" not in lower and "applewebkit/" not in lower and "gecko/" not in lower and " di " in lower:
+        return ua[:120]
+
+    browser = None
+    if "edg/" in lower or "edge/" in lower:
+        browser = "Edge"
+    elif "opr/" in lower or "opera" in lower:
+        browser = "Opera"
+    elif "samsungbrowser" in lower:
+        browser = "Samsung Internet"
+    elif "brave" in lower:
+        browser = "Brave"
+    elif "vivaldi" in lower:
+        browser = "Vivaldi"
+    elif "firefox/" in lower or "fxios/" in lower:
+        browser = "Firefox"
+    elif "chrome/" in lower or "crios/" in lower:
+        browser = "Chrome"
+    elif "safari/" in lower:
+        browser = "Safari"
+    elif any(client in lower for client in ("curl/", "python", "postman", "insomnia", "httpie", "okhttp")):
+        browser = "Aplikasi Eksternal"
+
+    os_name = None
+    if "iphone" in lower:
+        os_name = "iPhone"
+    elif "ipad" in lower:
+        os_name = "iPad"
+    elif "android" in lower:
+        os_name = "Android"
+    elif "windows" in lower:
+        os_name = "Windows"
+    elif "macintosh" in lower or "mac os x" in lower:
+        os_name = "macOS"
+    elif "cros" in lower:
+        os_name = "Chromebook"
+    elif "linux" in lower:
+        os_name = "Linux"
+
+    if browser and os_name:
+        return f"{browser} di {os_name}"
+    if browser:
+        return browser
+    if os_name:
+        return f"Browser di {os_name}"
+    return "Perangkat Browser"
+
+
 def _extract_client_meta(request: Request) -> tuple[str, str]:
-    device_info = request.headers.get("user-agent", "Unknown Device")[:255]
+    raw_ua = request.headers.get("user-agent", "Unknown Device")
+    device_info = _format_device_name(raw_ua)[:255]
     forwarded = request.headers.get("x-forwarded-for")
     ip_address = (
         forwarded.split(",")[0].strip()
@@ -57,16 +120,77 @@ def _extract_client_meta(request: Request) -> tuple[str, str]:
     return device_info, ip_address[:64]
 
 
+def _record_user_audit(
+    db: Session,
+    user: User | None,
+    *,
+    event_type: str,
+    entity_type: str,
+    entity_id: str | None,
+    summary: str,
+    metadata: dict | None = None,
+) -> None:
+    if not user or not user.stores:
+        return
+    db.add(
+        AuditEvent(
+            store_id=user.stores[0].id,
+            actor_user_id=user.id,
+            event_type=event_type,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            summary=summary,
+            metadata_json=metadata or {},
+        )
+    )
+
+
 def _create_session_tokens(db: Session, user: User, request: Request) -> TokenResponse:
     device_info, ip_address = _extract_client_meta(request)
     raw_refresh = generate_refresh_token()
-    session = UserSession(
-        user_id=user.id,
-        refresh_token_hash=hash_token(raw_refresh),
-        device_info=device_info,
-        ip_address=ip_address,
+    now = datetime.now(timezone.utc)
+
+    active_sessions = (
+        db.query(UserSession)
+        .filter(UserSession.user_id == user.id, UserSession.is_revoked.is_(False))
+        .order_by(UserSession.last_active_at.desc())
+        .all()
     )
-    db.add(session)
+    matching_sessions = [
+        s
+        for s in active_sessions
+        if _format_device_name(s.device_info) == device_info and s.ip_address == ip_address
+    ]
+
+    if matching_sessions:
+        session = matching_sessions[0]
+        session.refresh_token_hash = hash_token(raw_refresh)
+        session.device_info = device_info
+        session.login_at = now
+        session.last_active_at = now
+        for extra in matching_sessions[1:]:
+            extra.is_revoked = True
+    else:
+        session = UserSession(
+            user_id=user.id,
+            refresh_token_hash=hash_token(raw_refresh),
+            device_info=device_info,
+            ip_address=ip_address,
+            login_at=now,
+            last_active_at=now,
+        )
+        db.add(session)
+
+    db.flush()
+    _record_user_audit(
+        db,
+        user,
+        event_type="auth_login",
+        entity_type="session",
+        entity_id=str(session.id),
+        summary=f"Masuk ke akun dari {device_info} (IP {ip_address}).",
+        metadata={"device_info": device_info, "ip_address": ip_address},
+    )
     db.commit()
     db.refresh(session)
 
@@ -116,10 +240,11 @@ def _issue_email_otp(db: Session, user: User, purpose: str) -> OTPChallengeRespo
     try:
         send_otp_email(to_email=user.email, code=code, purpose=purpose)
     except Exception as exc:
+        logger.exception("Failed sending OTP email to %s", user.email)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Gagal mengirim email OTP: {exc}",
-        )
+            detail="Gagal mengirim kode verifikasi ke email. Silakan coba lagi sebentar.",
+        ) from exc
 
     masked = _mask_email(user.email)
     return OTPChallengeResponse(
@@ -159,18 +284,58 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     return _issue_email_otp(db, user, purpose="register")
 
 
-@router.post("/login", response_model=OTPChallengeResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)):
+@router.post("/login", response_model=OTPChallengeResponse | TokenResponse)
+def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
     user = (
         db.query(User)
         .filter(or_(User.username == payload.identifier, User.email == payload.identifier))
         .first()
     )
+    now = datetime.now(timezone.utc)
+
+    if user and user.locked_until:
+        locked_until = user.locked_until
+        if locked_until.tzinfo is None:
+            locked_until = locked_until.replace(tzinfo=timezone.utc)
+        if now < locked_until:
+            wait_mins = max(1, math.ceil((locked_until - now).total_seconds() / 60))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Terlalu banyak percobaan masuk yang gagal. Silakan coba lagi dalam {wait_mins} menit.",
+            )
+        user.locked_until = None
+        user.failed_login_attempts = 0
+
     if not user or not user.hashed_password or not verify_password(payload.password, user.hashed_password):
+        if user:
+            user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
+            if user.failed_login_attempts >= settings.MAX_FAILED_LOGIN_ATTEMPTS:
+                user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+                _record_user_audit(
+                    db,
+                    user,
+                    event_type="auth_login_locked",
+                    entity_type="user",
+                    entity_id=str(user.id),
+                    summary=f"Akses masuk dikunci sementara selama {settings.LOGIN_LOCKOUT_MINUTES} menit setelah {settings.MAX_FAILED_LOGIN_ATTEMPTS} kali kata sandi salah.",
+                )
+                db.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Terlalu banyak percobaan masuk yang gagal. Akun dijeda sementara selama {settings.LOGIN_LOCKOUT_MINUTES} menit.",
+                )
+            db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Username/email atau password salah.",
+            detail="Username, email, atau kata sandi salah.",
         )
+
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    db.commit()
+
+    if not user.require_login_otp and user.is_verified:
+        return _create_session_tokens(db, user, request)
     return _issue_email_otp(db, user, purpose="login")
 
 
@@ -316,17 +481,29 @@ def refresh_access_token(payload: RefreshRequest, db: Session = Depends(get_db))
     if not session or session.is_revoked:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token tidak valid.")
 
+    user = db.query(User).filter(User.id == session.user_id).first()
+    timeout_minutes = resolve_inactivity_timeout_minutes(user)
+
     now = datetime.now(timezone.utc)
     last_active = session.last_active_at
     if last_active.tzinfo is None:
         last_active = last_active.replace(tzinfo=timezone.utc)
 
-    if now - last_active > timedelta(minutes=settings.INACTIVITY_TIMEOUT_MINUTES):
+    if now - last_active > timedelta(minutes=timeout_minutes):
         session.is_revoked = True
+        _record_user_audit(
+            db,
+            user,
+            event_type="auth_auto_logout",
+            entity_type="session",
+            entity_id=str(session.id),
+            summary=f"Sesi pada {_format_device_name(session.device_info)} berakhir otomatis setelah {timeout_minutes} menit tanpa aktivitas.",
+            metadata={"ip_address": session.ip_address},
+        )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Auto-logout: tidak ada aktivitas selama lebih dari 1 jam.",
+            detail="Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.",
         )
 
     new_refresh = generate_refresh_token()
@@ -353,6 +530,11 @@ def _serialize_user(user: User) -> UserResponse:
         avatar_url=user.avatar_url,
         has_store=len(user.stores) > 0,
         is_verified=bool(user.is_verified),
+        has_password=bool(user.hashed_password),
+        has_google=bool(user.google_id),
+        require_login_otp=bool(user.require_login_otp),
+        session_timeout_minutes=resolve_inactivity_timeout_minutes(user),
+        password_changed_at=user.password_changed_at,
         created_at=user.created_at,
     )
 
@@ -398,18 +580,15 @@ def update_me(
             changed_fields.append("phone_number")
 
     if changed_fields:
-        if user.stores:
-            db.add(
-                AuditEvent(
-                    store_id=user.stores[0].id,
-                    actor_user_id=user.id,
-                    event_type="user.profile.updated",
-                    entity_type="user",
-                    entity_id=str(user.id),
-                    summary="Pemilik memperbarui profil akun pengguna.",
-                    metadata_json={"changed_fields": changed_fields},
-                )
-            )
+        _record_user_audit(
+            db,
+            user,
+            event_type="user.profile.updated",
+            entity_type="user",
+            entity_id=str(user.id),
+            summary="Pemilik memperbarui profil akun pengguna.",
+            metadata={"changed_fields": changed_fields},
+        )
         db.commit()
         db.refresh(user)
 
@@ -452,18 +631,15 @@ async def upload_me_avatar(
 
     old_avatar_url = user.avatar_url
     user.avatar_url = new_avatar_url
-    if user.stores:
-        db.add(
-            AuditEvent(
-                store_id=user.stores[0].id,
-                actor_user_id=user.id,
-                event_type="user.avatar.updated",
-                entity_type="user",
-                entity_id=str(user.id),
-                summary="Pemilik memperbarui foto profil akun.",
-                metadata_json={"avatar_url": new_avatar_url},
-            )
-        )
+    _record_user_audit(
+        db,
+        user,
+        event_type="user.avatar.updated",
+        entity_type="user",
+        entity_id=str(user.id),
+        summary="Pemilik memperbarui foto profil akun.",
+        metadata={"avatar_url": new_avatar_url},
+    )
     db.commit()
     db.refresh(user)
 
@@ -481,21 +657,123 @@ def delete_me_avatar(
     old_avatar_url = user.avatar_url
     if old_avatar_url:
         user.avatar_url = None
-        if user.stores:
-            db.add(
-                AuditEvent(
-                    store_id=user.stores[0].id,
-                    actor_user_id=user.id,
-                    event_type="user.avatar.deleted",
-                    entity_type="user",
-                    entity_id=str(user.id),
-                    summary="Pemilik menghapus foto profil akun.",
-                    metadata_json={},
-                )
-            )
+        _record_user_audit(
+            db,
+            user,
+            event_type="user.avatar.deleted",
+            entity_type="user",
+            entity_id=str(user.id),
+            summary="Pemilik menghapus foto profil akun.",
+        )
         db.commit()
         db.refresh(user)
         delete_minio_object_by_url(old_avatar_url)
+
+    return _serialize_user(user)
+
+
+@router.post("/me/change-password", response_model=ChangePasswordResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    user = db.query(User).filter(User.id == current_session.user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
+
+    if user.hashed_password:
+        if not payload.current_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kata sandi saat ini wajib diisi.",
+            )
+        if not verify_password(payload.current_password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kata sandi saat ini tidak sesuai.",
+            )
+        if verify_password(payload.new_password, user.hashed_password):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kata sandi baru tidak boleh sama dengan kata sandi saat ini.",
+            )
+
+    had_password = bool(user.hashed_password)
+    user.hashed_password = hash_password(payload.new_password)
+    user.password_changed_at = datetime.now(timezone.utc)
+    user.failed_login_attempts = 0
+    user.locked_until = None
+
+    revoked_count = 0
+    if payload.logout_other_sessions:
+        revoked_count = (
+            db.query(UserSession)
+            .filter(
+                UserSession.user_id == user.id,
+                UserSession.id != current_session.id,
+                UserSession.is_revoked.is_(False),
+            )
+            .update({"is_revoked": True})
+        )
+
+    _record_user_audit(
+        db,
+        user,
+        event_type="auth_password_changed",
+        entity_type="user",
+        entity_id=str(user.id),
+        summary=(
+            "Kata sandi akun berhasil diperbarui."
+            if had_password
+            else "Kata sandi akun berhasil dibuat."
+        ),
+        metadata={"logout_other_sessions": payload.logout_other_sessions, "revoked_other_sessions": revoked_count},
+    )
+    db.commit()
+    db.refresh(user)
+
+    return ChangePasswordResponse(
+        message="Kata sandi berhasil diperbarui." if had_password else "Kata sandi berhasil dibuat.",
+        revoked_other_sessions=revoked_count,
+        user=_serialize_user(user),
+    )
+
+
+@router.patch("/me/security", response_model=UserResponse)
+def update_security_preferences(
+    payload: SecurityPreferencesUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    changed: list[str] = []
+
+    if payload.require_login_otp is not None and payload.require_login_otp != bool(user.require_login_otp):
+        if payload.require_login_otp is False and user.hashed_password:
+            if not payload.current_password or not verify_password(payload.current_password, user.hashed_password):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Masukkan kata sandi saat ini untuk menonaktifkan verifikasi 2 langkah.",
+                )
+        user.require_login_otp = payload.require_login_otp
+        changed.append("require_login_otp")
+
+    if payload.session_timeout_minutes is not None and payload.session_timeout_minutes != user.session_timeout_minutes:
+        user.session_timeout_minutes = payload.session_timeout_minutes
+        changed.append("session_timeout_minutes")
+
+    if changed:
+        _record_user_audit(
+            db,
+            user,
+            event_type="auth_security_updated",
+            entity_type="user",
+            entity_id=str(user.id),
+            summary="Pemilik memperbarui preferensi keamanan masuk dan batas waktu sesi.",
+            metadata={"changed_fields": changed},
+        )
+        db.commit()
+        db.refresh(user)
 
     return _serialize_user(user)
 
@@ -514,7 +792,7 @@ def list_sessions(
     return [
         SessionResponse(
             id=s.id,
-            device_info=s.device_info,
+            device_info=_format_device_name(s.device_info),
             ip_address=s.ip_address,
             login_at=s.login_at,
             last_active_at=s.last_active_at,
@@ -530,6 +808,16 @@ def logout_current(
     db: Session = Depends(get_db),
 ):
     current_session.is_revoked = True
+    user = db.query(User).filter(User.id == current_session.user_id).first()
+    _record_user_audit(
+        db,
+        user,
+        event_type="auth_logout",
+        entity_type="session",
+        entity_id=str(current_session.id),
+        summary=f"Keluar dari sesi pada {_format_device_name(current_session.device_info)}.",
+        metadata={"ip_address": current_session.ip_address},
+    )
     db.commit()
     return {"message": "Logout berhasil."}
 
@@ -548,6 +836,16 @@ def logout_single_session(
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Sesi tidak ditemukan.")
     target.is_revoked = True
+    user = db.query(User).filter(User.id == current_session.user_id).first()
+    _record_user_audit(
+        db,
+        user,
+        event_type="auth_session_revoked",
+        entity_type="session",
+        entity_id=str(target.id),
+        summary=f"Mengakhiri sesi pada {_format_device_name(target.device_info)} (IP {target.ip_address}).",
+        metadata={"ip_address": target.ip_address},
+    )
     db.commit()
     return {"message": f"Sesi {session_id} berhasil di-logout."}
 
@@ -561,6 +859,15 @@ def logout_all_sessions(
         db.query(UserSession)
         .filter(UserSession.user_id == current_session.user_id, UserSession.is_revoked.is_(False))
         .update({"is_revoked": True})
+    )
+    user = db.query(User).filter(User.id == current_session.user_id).first()
+    _record_user_audit(
+        db,
+        user,
+        event_type="auth_logout_all",
+        entity_type="session",
+        entity_id=None,
+        summary="Keluar dari seluruh sesi perangkat aktif.",
     )
     db.commit()
     return {"message": "Semua sesi berhasil di-logout."}
