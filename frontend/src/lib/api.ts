@@ -114,6 +114,14 @@ export interface CategorySummaryItem {
   low_stock_count: number;
 }
 
+export interface ProductPaginatedResult {
+  items: ProductItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
 export interface ProductItem {
   id: number;
   store_id: number;
