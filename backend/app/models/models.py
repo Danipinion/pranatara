@@ -94,7 +94,8 @@ class Store(Base):
     draft_theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     storefront_status: Mapped[str] = mapped_column(String(30), default="draft")  # draft, ready_for_review, published
-    operating_hours: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    operating_hours: Mapped[str | None] = mapped_column(Text, nullable=True)
+    operating_schedule: Mapped[dict] = mapped_column(JSON, default=dict)
     max_discount_pct: Mapped[int] = mapped_column(Integer, default=30)
     default_min_stock: Mapped[int] = mapped_column(Integer, default=5)
     notification_prefs: Mapped[dict] = mapped_column(JSON, default=default_notification_prefs)

@@ -55,6 +55,14 @@ export interface NotificationPrefs {
   new_order: boolean;
 }
 
+export interface OperatingDaySchedule {
+  enabled: boolean;
+  open: string;
+  close: string;
+}
+
+export type OperatingScheduleMap = Record<string, OperatingDaySchedule>;
+
 export interface StoreProfile {
   id: number;
   user_id: number;
@@ -71,6 +79,7 @@ export interface StoreProfile {
   whatsapp_number: string | null;
   logo_url?: string | null;
   operating_hours?: string | null;
+  operating_schedule?: OperatingScheduleMap;
   max_discount_pct?: number;
   default_min_stock?: number;
   storefront_status?: StorefrontStatus | string;

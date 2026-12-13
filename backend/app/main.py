@@ -31,6 +31,8 @@ POSTGRES_SAFE_MIGRATIONS = [
     # Stores
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS logo_url VARCHAR(500)",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS operating_hours VARCHAR(120)",
+    "ALTER TABLE stores ALTER COLUMN operating_hours TYPE TEXT",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS operating_schedule JSON NOT NULL DEFAULT '{}'::json",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS max_discount_pct INTEGER NOT NULL DEFAULT 30",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS default_min_stock INTEGER NOT NULL DEFAULT 5",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS notification_prefs JSON NOT NULL DEFAULT '{\"new_approval\": true, \"critical_stock\": true, \"publish_failed\": true, \"new_order\": true}'::json",
