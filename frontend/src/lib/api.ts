@@ -14,10 +14,19 @@ export interface TokenResponse {
 
 export interface OTPChallengeResponse {
   requires_otp: boolean;
-  email: string;
+  challenge_id: string;
+  masked_email: string;
   purpose: "register" | "login";
   expires_in_minutes: number;
   message: string;
+}
+
+export interface OTPChallengeStatusResponse {
+  valid: boolean;
+  challenge_id: string;
+  masked_email: string;
+  purpose: "register" | "login";
+  expires_at: string;
 }
 
 export interface UserProfile {

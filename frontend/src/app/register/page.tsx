@@ -77,14 +77,8 @@ export default function RegisterPage() {
           phone_number: values.phone_number?.trim() || null,
         }),
       });
-      if (typeof window !== "undefined") {
-        sessionStorage.setItem("pranatara_otp_email", challenge.email);
-        sessionStorage.setItem("pranatara_otp_purpose", challenge.purpose);
-      }
       toast.success(challenge.message);
-      router.push(
-        `/verify-otp?email=${encodeURIComponent(challenge.email)}&purpose=${challenge.purpose}`
-      );
+      router.push(`/verify-otp?key=${encodeURIComponent(challenge.challenge_id)}`);
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Gagal membuat akun.");
     }

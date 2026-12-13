@@ -23,6 +23,7 @@ from app.schemas.auth import (
     GoogleAuthRequest,
     LoginRequest,
     OTPChallengeResponse,
+    OTPChallengeStatusResponse,
     RefreshRequest,
     RegisterRequest,
     ResendOTPRequest,
@@ -69,17 +70,32 @@ def _create_session_tokens(db: Session, user: User, request: Request) -> TokenRe
     )
 
 
+def _mask_email(email: str) -> str:
+    local, _, domain = email.partition("@")
+    if len(local) <= 2:
+        masked_local = local[0] + "*" * max(len(local) - 1, 1)
+    else:
+        masked_local = local[:2] + "*" * max(len(local) - 2, 2)
+    return f"{masked_local}@{domain}" if domain else masked_local
+
+
 def _issue_email_otp(db: Session, user: User, purpose: str) -> OTPChallengeResponse:
-    # Invalidate previous unused OTPs for this user
+    # Invalidate previous unused OTPs for this user and purpose
     (
         db.query(EmailOTP)
-        .filter(EmailOTP.user_id == user.id, EmailOTP.is_used.is_(False))
+        .filter(
+            EmailOTP.user_id == user.id,
+            EmailOTP.purpose == purpose,
+            EmailOTP.is_used.is_(False),
+        )
         .update({"is_used": True})
     )
 
+    challenge_id = secrets.token_urlsafe(32)
     code = f"{secrets.randbelow(1_000_000):06d}"
     expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
     otp_record = EmailOTP(
+        challenge_id=challenge_id,
         user_id=user.id,
         otp_hash=hash_token(code),
         purpose=purpose,
@@ -96,12 +112,14 @@ def _issue_email_otp(db: Session, user: User, purpose: str) -> OTPChallengeRespo
             detail=f"Gagal mengirim email OTP: {exc}",
         )
 
+    masked = _mask_email(user.email)
     return OTPChallengeResponse(
         requires_otp=True,
-        email=user.email,
+        challenge_id=challenge_id,
+        masked_email=masked,
         purpose="register" if purpose == "register" else "login",
         expires_in_minutes=settings.OTP_EXPIRE_MINUTES,
-        message=f"Kode OTP 6 digit telah dikirim ke {user.email}.",
+        message=f"Kode OTP 6 digit telah dikirim ke {masked}.",
     )
 
 
@@ -147,22 +165,52 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     return _issue_email_otp(db, user, purpose="login")
 
 
-@router.post("/verify-otp", response_model=TokenResponse)
-def verify_otp(payload: VerifyOTPRequest, request: Request, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email).first()
+@router.get("/otp-challenge/{challenge_id}", response_model=OTPChallengeStatusResponse)
+def get_otp_challenge(challenge_id: str, db: Session = Depends(get_db)):
+    otp = db.query(EmailOTP).filter(EmailOTP.challenge_id == challenge_id).first()
+    if not otp or otp.is_used:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Sesi verifikasi OTP tidak valid atau sudah digunakan.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires_at = otp.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if now > expires_at:
+        otp.is_used = True
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Sesi verifikasi OTP sudah kedaluwarsa. Silakan ulangi proses masuk atau daftar.",
+        )
+
+    user = db.query(User).filter(User.id == otp.user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
 
+    return OTPChallengeStatusResponse(
+        valid=True,
+        challenge_id=otp.challenge_id,
+        masked_email=_mask_email(user.email),
+        purpose="register" if otp.purpose == "register" else "login",
+        expires_at=expires_at,
+    )
+
+
+@router.post("/verify-otp", response_model=TokenResponse)
+def verify_otp(payload: VerifyOTPRequest, request: Request, db: Session = Depends(get_db)):
     otp = (
         db.query(EmailOTP)
-        .filter(EmailOTP.user_id == user.id, EmailOTP.is_used.is_(False))
-        .order_by(EmailOTP.created_at.desc())
+        .filter(EmailOTP.challenge_id == payload.challenge_id, EmailOTP.is_used.is_(False))
         .first()
     )
     if not otp:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Kode OTP tidak ditemukan atau sudah digunakan. Silakan kirim ulang kode.",
+            detail="Sesi verifikasi OTP tidak valid atau sudah digunakan.",
         )
 
     now = datetime.now(timezone.utc)
@@ -181,8 +229,12 @@ def verify_otp(payload: VerifyOTPRequest, request: Request, db: Session = Depend
     if otp.otp_hash != hash_token(payload.code):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Kode OTP salah. Periksa kembali email Anda.",
+            detail="Kode OTP salah. Pastikan menggunakan kode terbaru dari sesi ini.",
         )
+
+    user = db.query(User).filter(User.id == otp.user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
 
     otp.is_used = True
     user.is_verified = True
@@ -192,10 +244,16 @@ def verify_otp(payload: VerifyOTPRequest, request: Request, db: Session = Depend
 
 @router.post("/resend-otp", response_model=OTPChallengeResponse)
 def resend_otp(payload: ResendOTPRequest, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == payload.email).first()
+    otp = db.query(EmailOTP).filter(EmailOTP.challenge_id == payload.challenge_id).first()
+    if not otp:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Sesi verifikasi OTP tidak ditemukan.",
+        )
+    user = db.query(User).filter(User.id == otp.user_id).first()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
-    return _issue_email_otp(db, user, purpose=payload.purpose)
+    return _issue_email_otp(db, user, purpose=otp.purpose)
 
 
 @router.post("/google", response_model=TokenResponse)

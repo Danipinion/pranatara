@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Mail, RotateCw } from "lucide-react";
+import { Lock, Mail, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import { AuthShell } from "@/components/shared/AuthShell";
 import { Alert } from "@/components/ui/alert";
@@ -13,6 +13,7 @@ import {
   apiFetch,
   saveTokens,
   type OTPChallengeResponse,
+  type OTPChallengeStatusResponse,
   type TokenResponse,
   type UserProfile,
 } from "@/lib/api";
@@ -23,11 +24,15 @@ const RESEND_COOLDOWN_SECONDS = 60;
 function VerifyOTPContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const challengeKey = searchParams.get("key")?.trim() || "";
 
-  const [email, setEmail] = useState("");
+  const [checkingKey, setCheckingKey] = useState(true);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [maskedEmail, setMaskedEmail] = useState("");
   const [purpose, setPurpose] = useState<"register" | "login">("login");
+
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(""));
-  const [error, setError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
@@ -35,18 +40,42 @@ function VerifyOTPContent() {
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   useEffect(() => {
-    const paramEmail = searchParams.get("email");
-    const paramPurpose = searchParams.get("purpose");
-    const storedEmail =
-      typeof window !== "undefined" ? sessionStorage.getItem("pranatara_otp_email") : null;
-    const storedPurpose =
-      typeof window !== "undefined" ? sessionStorage.getItem("pranatara_otp_purpose") : null;
+    let active = true;
 
-    setEmail(paramEmail || storedEmail || "");
-    const resolvedPurpose = paramPurpose || storedPurpose;
-    setPurpose(resolvedPurpose === "register" ? "register" : "login");
-    inputRefs.current[0]?.focus();
-  }, [searchParams]);
+    async function validateChallenge() {
+      if (!challengeKey) {
+        setChallengeError("Akses ditolak: parameter key verifikasi tidak ditemukan.");
+        setCheckingKey(false);
+        return;
+      }
+
+      setCheckingKey(true);
+      setChallengeError(null);
+      try {
+        const res = await apiFetch<OTPChallengeStatusResponse>(
+          `/api/v1/auth/otp-challenge/${encodeURIComponent(challengeKey)}`
+        );
+        if (!active) return;
+        setMaskedEmail(res.masked_email);
+        setPurpose(res.purpose);
+        setCheckingKey(false);
+        setTimeout(() => inputRefs.current[0]?.focus(), 50);
+      } catch (err) {
+        if (!active) return;
+        setChallengeError(
+          err instanceof Error
+            ? err.message
+            : "Sesi verifikasi OTP tidak valid atau sudah kedaluwarsa."
+        );
+        setCheckingKey(false);
+      }
+    }
+
+    validateChallenge();
+    return () => {
+      active = false;
+    };
+  }, [challengeKey]);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -118,14 +147,10 @@ function VerifyOTPContent() {
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError(null);
+    setSubmitError(null);
 
-    if (!email) {
-      setError("Email tujuan tidak ditemukan. Silakan ulangi proses masuk atau daftar.");
-      return;
-    }
     if (code.length !== OTP_LENGTH) {
-      setError("Masukkan 6 digit kode OTP secara lengkap.");
+      setSubmitError("Masukkan 6 digit kode OTP secara lengkap.");
       return;
     }
 
@@ -133,13 +158,9 @@ function VerifyOTPContent() {
     try {
       const tokens = await apiFetch<TokenResponse>("/api/v1/auth/verify-otp", {
         method: "POST",
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ challenge_id: challengeKey, code }),
       });
       saveTokens(tokens);
-      if (typeof window !== "undefined") {
-        sessionStorage.removeItem("pranatara_otp_email");
-        sessionStorage.removeItem("pranatara_otp_purpose");
-      }
       toast.success("Verifikasi berhasil.");
 
       try {
@@ -153,60 +174,110 @@ function VerifyOTPContent() {
         router.push("/dashboard");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Kode OTP tidak valid.");
+      setSubmitError(err instanceof Error ? err.message : "Kode OTP tidak valid.");
     } finally {
       setIsVerifying(false);
     }
   };
 
   const handleResend = async () => {
-    if (!email || cooldown > 0 || isResending) return;
-    setError(null);
+    if (!challengeKey || cooldown > 0 || isResending) return;
+    setSubmitError(null);
     setIsResending(true);
     try {
       const res = await apiFetch<OTPChallengeResponse>("/api/v1/auth/resend-otp", {
         method: "POST",
-        body: JSON.stringify({ email, purpose }),
+        body: JSON.stringify({ challenge_id: challengeKey }),
       });
       setDigits(Array(OTP_LENGTH).fill(""));
       setCooldown(RESEND_COOLDOWN_SECONDS);
       toast.success(res.message);
-      inputRefs.current[0]?.focus();
+      router.replace(`/verify-otp?key=${encodeURIComponent(res.challenge_id)}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal mengirim ulang kode OTP.");
+      setSubmitError(err instanceof Error ? err.message : "Gagal mengirim ulang kode OTP.");
     } finally {
       setIsResending(false);
     }
   };
 
+  if (checkingKey) {
+    return (
+      <AuthShell
+        title="Memeriksa Sesi Verifikasi"
+        subtitle="Sedang memvalidasi kunci verifikasi OTP Anda."
+        footer={null}
+      >
+        <div className="py-10 flex flex-col items-center gap-3 text-sm text-[#586e75]">
+          <Spinner size="lg" />
+          <span>Memvalidasi sesi...</span>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  if (challengeError) {
+    return (
+      <AuthShell
+        title="Akses Verifikasi Ditolak"
+        subtitle="Halaman verifikasi OTP hanya dapat dibuka melalui alur masuk atau pendaftaran yang sah."
+        footer={null}
+      >
+        <Alert variant="error" title="Sesi Tidak Valid" description={challengeError} />
+        <div className="flex flex-col sm:flex-row gap-3 pt-2">
+          <Link
+            href="/login"
+            className="flex-1 min-h-11 rounded-md bg-[#073642] text-[#fdf6e3] text-sm font-medium inline-flex items-center justify-center hover:bg-[#073642]/90 transition-colors"
+          >
+            <Lock className="h-4 w-4 mr-2" />
+            Ke Halaman Masuk
+          </Link>
+          <Link
+            href="/register"
+            className="flex-1 min-h-11 rounded-md border border-[#dcd4be] bg-[#fdf6e3] text-[#073642] text-sm font-medium inline-flex items-center justify-center hover:bg-[#eee8d5] transition-colors"
+          >
+            Daftar Akun Baru
+          </Link>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  const isFromRegister = purpose === "register";
+
   return (
     <AuthShell
-      title="Verifikasi Kode OTP"
+      title={isFromRegister ? "Verifikasi Pendaftaran" : "Verifikasi Masuk Akun"}
       subtitle={
-        email
-          ? `Masukkan 6 digit kode yang kami kirim ke ${email}.`
-          : "Masukkan 6 digit kode verifikasi yang dikirim ke email terdaftar Anda."
+        isFromRegister
+          ? `Masukkan 6 digit kode pendaftaran yang dikirim ke ${maskedEmail}.`
+          : `Masukkan 6 digit kode keamanan masuk yang dikirim ke ${maskedEmail}.`
       }
       footer={
-        <p>
-          Salah memasukkan email?{" "}
-          <Link
-            href={purpose === "register" ? "/register" : "/login"}
-            className="font-semibold text-[#b54012] hover:underline"
-          >
-            Kembali ke {purpose === "register" ? "halaman daftar" : "halaman masuk"}
-          </Link>
-        </p>
+        isFromRegister ? (
+          <p>
+            Salah memasukkan email saat mendaftar?{" "}
+            <Link href="/register" className="font-semibold text-[#b54012] hover:underline">
+              Ubah email (kembali ke daftar)
+            </Link>
+          </p>
+        ) : (
+          <p>
+            Salah memilih akun atau email?{" "}
+            <Link href="/login" className="font-semibold text-[#b54012] hover:underline">
+              Ganti akun (kembali ke masuk)
+            </Link>
+          </p>
+        )
       }
     >
-      {error && <Alert variant="error" title="Verifikasi Gagal" description={error} />}
+      {submitError && <Alert variant="error" title="Verifikasi Gagal" description={submitError} />}
 
-      {email && (
-        <div className="flex items-center gap-2.5 rounded-md border border-[#dcd4be] bg-[#eee8d5]/60 px-3.5 py-2.5 text-xs text-[#586e75]">
-          <Mail className="h-4 w-4 text-[#1b6e68] shrink-0" />
-          <span className="truncate">Kode dikirim ke {email} (berlaku 5 menit)</span>
-        </div>
-      )}
+      <div className="flex items-center gap-2.5 rounded-md border border-[#dcd4be] bg-[#eee8d5]/60 px-3.5 py-2.5 text-xs text-[#586e75]">
+        <Mail className="h-4 w-4 text-[#1b6e68] shrink-0" />
+        <span className="truncate">
+          {isFromRegister ? "OTP Pendaftaran" : "OTP Login"} ke {maskedEmail} (berlaku 5 menit)
+        </span>
+      </div>
 
       <form onSubmit={handleVerify} className="space-y-6" noValidate>
         <div
@@ -254,7 +325,7 @@ function VerifyOTPContent() {
           <span>Tidak menerima email?</span>
           <button
             type="button"
-            disabled={cooldown > 0 || isResending || !email}
+            disabled={cooldown > 0 || isResending}
             onClick={handleResend}
             className="min-h-10 px-2 inline-flex items-center gap-1.5 font-semibold text-[#b54012] disabled:text-[#586e75]/60 disabled:cursor-not-allowed hover:underline"
           >

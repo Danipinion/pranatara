@@ -63,14 +63,8 @@ export default function LoginPage() {
         method: "POST",
         body: JSON.stringify(values),
       });
-      if (typeof window !== "undefined") {
-        sessionStorage.setItem("pranatara_otp_email", challenge.email);
-        sessionStorage.setItem("pranatara_otp_purpose", challenge.purpose);
-      }
       toast.success(challenge.message);
-      router.push(
-        `/verify-otp?email=${encodeURIComponent(challenge.email)}&purpose=${challenge.purpose}`
-      );
+      router.push(`/verify-otp?key=${encodeURIComponent(challenge.challenge_id)}`);
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Gagal masuk ke akun.");
     }

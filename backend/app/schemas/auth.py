@@ -33,21 +33,29 @@ class RefreshRequest(BaseModel):
 
 
 class VerifyOTPRequest(BaseModel):
-    email: str = Field(..., max_length=255)
+    challenge_id: str = Field(..., min_length=16, max_length=64)
     code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
 
 
 class ResendOTPRequest(BaseModel):
-    email: str = Field(..., max_length=255)
-    purpose: Literal["register", "login"] = "login"
+    challenge_id: str = Field(..., min_length=16, max_length=64)
 
 
 class OTPChallengeResponse(BaseModel):
     requires_otp: bool = True
-    email: str
+    challenge_id: str
+    masked_email: str
     purpose: Literal["register", "login"]
     expires_in_minutes: int
     message: str
+
+
+class OTPChallengeStatusResponse(BaseModel):
+    valid: bool
+    challenge_id: str
+    masked_email: str
+    purpose: Literal["register", "login"]
+    expires_at: datetime
 
 
 class TokenResponse(BaseModel):
