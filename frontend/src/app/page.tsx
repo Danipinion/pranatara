@@ -161,13 +161,13 @@ export default function LandingPage() {
             style={{ transform: `translate3d(0, ${(heroScrollY * 0.08).toFixed(1)}px, 0)` }}
           >
             <p className="text-xs font-semibold uppercase tracking-widest text-[#b54012]">
-              Platform Agentic AI untuk UMKM Indonesia
+              Asisten Digital untuk UMKM Indonesia
             </p>
             <h1 className="text-3xl sm:text-5xl font-semibold tracking-tight leading-[1.15] text-[#073642]">
-              Asisten operasional yang membangun toko web, memantau stok, dan menyiapkan promo.
+              Asisten operasional yang membantu membuat toko online, memantau stok, dan menyiapkan promo.
             </h1>
             <p className="text-base text-[#586e75] leading-relaxed max-w-xl">
-              Pranatara membantu pemilik usaha masuk ke ekonomi digital tanpa coding dan tanpa prompt rumit. Agen AI menganalisis data toko dan berhenti di gerbang persetujuan sebelum setiap aksi kritis dijalankan.
+              Pranatara membantu pemilik usaha masuk ke penjualan digital tanpa perlu keahlian komputer atau perintah rumit. Asisten membaca kondisi toko dan selalu meminta persetujuan Anda sebelum menjalankan perubahan penting.
             </p>
 
             <div className="flex flex-col sm:flex-row gap-3 pt-2">
@@ -247,7 +247,7 @@ export default function LandingPage() {
               </p>
               <div className="flex items-center gap-2 mt-3.5 text-xs text-[#eee8d5]/80">
                 <CheckCircle2 className="h-3.5 w-3.5 text-[#2aa198]" />
-                <span>Tool calling: update_promo + telegram_post</span>
+                <span>Otomatis ubah harga promo dan kirim pesan ke Telegram</span>
               </div>
             </div>
           </div>
@@ -268,7 +268,7 @@ export default function LandingPage() {
               Pengguna AI di Indonesia sangat besar, namun operasional UMKM masih tertinggal.
             </h2>
             <p className="text-sm text-[#586e75] leading-relaxed">
-              Laporan e-Conomy SEA 2026 (Google, Temasek, Bain) dan SIDT-UMKM menunjukkan bahwa pelaku usaha siap menerima bantuan agen AI, tetapi belum memiliki alat operasional yang praktis untuk pengguna non-teknis.
+              Laporan e-Conomy SEA 2026 (Google, Temasek, Bain) dan SIDT-UMKM menunjukkan bahwa pelaku usaha siap dibantu asisten digital, tetapi belum memiliki alat operasional yang praktis untuk dipakai sehari-hari.
             </p>
           </div>
 
@@ -296,9 +296,9 @@ export default function LandingPage() {
             <ParallaxLayer speed={-0.05} maxOffset={26}>
               <div className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 space-y-2 h-full">
                 <p className="text-3xl font-bold tabular-nums text-[#1b6e68]">84%</p>
-                <p className="text-xs font-semibold text-[#073642]">Terbuka pada Agentic</p>
+                <p className="text-xs font-semibold text-[#073642]">Siap Dibantu Asisten</p>
                 <p className="text-xs text-[#586e75] leading-relaxed">
-                  Pengguna Indonesia siap memanfaatkan agen AI dalam aktivitas niaga digital (e-Conomy SEA 2026).
+                  Pengguna Indonesia terbuka memanfaatkan asisten otomatis dalam kegiatan jual beli digital (e-Conomy SEA 2026).
                 </p>
               </div>
             </ParallaxLayer>
@@ -314,7 +314,7 @@ export default function LandingPage() {
               Tiga Pilar Utama
             </p>
             <h2 className="text-2xl sm:text-4xl font-semibold tracking-tight">
-              Bukan chatbot tanya jawab, melainkan sistem eksekusi nyata.
+              Bukan sekadar ruang tanya jawab, melainkan asisten yang benar-benar membantu bekerja.
             </h2>
           </div>
 
@@ -323,22 +323,22 @@ export default function LandingPage() {
             <div className="lg:col-span-6 space-y-4">
               <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#1b6e68]">
                 <Store className="h-4 w-4" />
-                <span>01. GENERATOR TOKO WEB HYBRID</span>
+                <span>01. PEMBUATAN TOKO ONLINE OTOMATIS</span>
               </div>
               <h3 className="text-2xl font-semibold">
-                Dari daftar produk menjadi halaman toko publik dalam hitungan menit.
+                Dari daftar produk menjadi halaman toko online dalam hitungan menit.
               </h3>
               <p className="text-sm text-[#586e75] leading-relaxed">
-                Profil onboarding sektor usaha (kuliner, ritel, atau jasa) dipadukan dengan base template yang rapi. Agen AI menyusun konfigurasi tema dan copywriting secara dinamis, lalu menerbitkan tautan publik `/toko/[slug]` setelah Anda menyetujuinya.
+                Cukup isi informasi jenis usaha Anda (kuliner, toko ritel, atau jasa). Asisten menyusun tampilan toko dan kata-kata promosi yang rapi secara otomatis, lalu menayangkannya begitu Anda setuju.
               </p>
               <ul className="space-y-2 text-sm text-[#073642] pt-1">
                 <li className="flex items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-[#596b00] shrink-0" />
-                  <span>Multi-tenant URL otomatis per UMKM</span>
+                  <span>Tautan toko online khusus yang mudah dibagikan ke pembeli</span>
                 </li>
                 <li className="flex items-center gap-2.5">
                   <CheckCircle2 className="h-4 w-4 text-[#596b00] shrink-0" />
-                  <span>Foto produk tersimpan mandiri di MinIO</span>
+                  <span>Foto produk tersimpan aman dan cepat dibuka di ponsel</span>
                 </li>
               </ul>
             </div>
@@ -383,13 +383,13 @@ export default function LandingPage() {
                 <div className="h-10 w-10 rounded-md bg-[#1b6e68] text-[#fdf6e3] flex items-center justify-center">
                   <Package className="h-5 w-5" />
                 </div>
-                <h3 className="text-xl font-semibold">02. Agen Analisis Stok Proaktif</h3>
+                <h3 className="text-xl font-semibold">02. Pemantauan Stok Otomatis</h3>
                 <p className="text-sm text-[#586e75] leading-relaxed">
-                  Membaca langsung database produk PostgreSQL untuk mendeteksi barang yang mendekati batas stok minimum maupun produk dengan perputaran lambat, lalu menyiapkan langkah penanganannya.
+                  Membaca catatan produk Anda secara berkala untuk menemukan barang yang hampir habis atau kurang laku, lalu menyiapkan saran langkah yang perlu diambil.
                 </p>
                 <div className="rounded-md border border-[#dcd4be] bg-[#fdf6e3] p-3.5 text-xs text-[#586e75] flex items-center gap-2.5">
                   <Database className="h-4 w-4 text-[#1b6e68] shrink-0" />
-                  <span>Query langsung ke tabel stok & penjualan (Tool Calling)</span>
+                  <span>Memantau jumlah stok dan penjualan langsung dari katalog toko</span>
                 </div>
               </div>
             </ParallaxLayer>
@@ -399,9 +399,9 @@ export default function LandingPage() {
                 <div className="h-10 w-10 rounded-md bg-[#b54012] text-[#fdf6e3] flex items-center justify-center">
                   <Send className="h-5 w-5" />
                 </div>
-                <h3 className="text-xl font-semibold">03. Agen Promosi & Auto-Post</h3>
+                <h3 className="text-xl font-semibold">03. Promosi & Kirim Otomatis</h3>
                 <p className="text-sm text-[#586e75] leading-relaxed">
-                  Menyusun usulan potongan harga yang aman dan draf caption sesuai gaya bahasa usaha Anda. Begitu disetujui, harga katalog diperbarui dan promo langsung tayang ke Channel Telegram.
+                  Menyiapkan usulan diskon yang aman dan kalimat promosi sesuai karakter usaha Anda. Begitu Anda setuju, harga di katalog berubah dan promo langsung terkirim ke Telegram.
                 </p>
                 <div className="rounded-md border border-[#dcd4be] bg-[#fdf6e3] p-3.5 text-xs text-[#586e75] flex items-center gap-2.5">
                   <ShieldCheck className="h-4 w-4 text-[#596b00] shrink-0" />
@@ -423,13 +423,13 @@ export default function LandingPage() {
           <div className="lg:col-span-5">
             <div className="lg:sticky lg:top-28 space-y-5">
               <p className="text-xs font-semibold uppercase tracking-widest text-[#1b6e68]">
-                Arsitektur LangGraph
+                Cara Kerja Pranatara
               </p>
               <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight leading-snug">
-                Empat tahapan kerja agen dengan kendali penuh di tangan manusia.
+                Empat langkah mudah dengan kendali penuh tetap di tangan pemilik usaha.
               </h2>
               <p className="text-sm text-[#586e75] leading-relaxed">
-                Setiap tugas agen berjalan di atas state graph yang dapat berhenti di titik kritis (`interrupt()`), menyimpan konteks, dan menerima revisi jika usulan belum sesuai keinginan pemilik usaha.
+                Asisten tidak pernah mengambil keputusan penting sendirian. Sebelum mengubah harga atau menayangkan promosi, proses selalu berhenti agar Anda bisa menyetujui atau meminta perbaikan terlebih dahulu.
               </p>
             </div>
           </div>
@@ -439,23 +439,23 @@ export default function LandingPage() {
             {[
               {
                 num: "01",
-                title: "Instruksi Sederhana Tanpa Prompt Rumit",
-                body: "Pemilik UMKM memilih tujuan cepat atau mengetik satu kalimat biasa seperti 'Analisis stok dan buat promo untuk produk sepi'.",
+                title: "Sampaikan Tujuan dengan Bahasa Sehari-hari",
+                body: "Cukup pilih tombol aksi cepat atau tulis kalimat santai seperti 'Cek barang yang sepi dan buatkan promo minggu ini'.",
               },
               {
                 num: "02",
-                title: "Perencanaan & Pemanggilan Tool Database",
-                body: "Node planner membaca profil onboarding (sektor, target pembeli, gaya bahasa) serta stok dan penjualan terkini dari PostgreSQL.",
+                title: "Asisten Mengecek Kondisi Toko",
+                body: "Asisten membaca jenis usaha, target pembeli, gaya bahasa promosi, serta jumlah stok dan penjualan terbaru di toko Anda.",
               },
               {
                 num: "03",
-                title: "Gerbang Persetujuan Manusia (Approval Gate)",
-                body: "Eksekusi berhenti otomatis sebelum mengubah data atau memposting ke luar. Jika Anda menolak dengan alasan, agen langsung merevisi rencananya.",
+                title: "Menunggu Persetujuan Anda",
+                body: "Semua usulan tampil dalam kartu yang mudah dibaca. Jika kurang cocok, Anda cukup menulis alasannya dan asisten akan langsung memperbaiki usulan tersebut.",
               },
               {
                 num: "04",
-                title: "Eksekusi Aksi Nyata",
-                body: "Setelah tombol Setujui ditekan, node executor memperbarui katalog toko web dan mengirim postingan promosi melalui Telegram Bot API.",
+                title: "Langsung Dijalankan Setelah Disetujui",
+                body: "Begitu Anda menekan tombol Setujui, harga promo di toko online langsung diperbarui dan pesan promosi langsung terkirim ke Telegram.",
               },
             ].map((step) => (
               <div
@@ -484,7 +484,7 @@ export default function LandingPage() {
                 Uji Coba Langsung
               </p>
               <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight">
-                Rasakan cara kerja Human-in-the-Loop Pranatara.
+                Coba langsung cara menyetujui atau menolak usulan asisten.
               </h2>
             </div>
             {demoStatus !== "pending" && (
@@ -516,13 +516,13 @@ export default function LandingPage() {
             onApprove={() => {
               setDemoStatus("approved");
               setDemoLog(
-                "Disetujui: harga promo diperbarui di database toko dan pesan promosi terkirim ke Telegram."
+                "Disetujui: harga promo di toko online diperbarui dan pesan promosi langsung terkirim ke Telegram."
               );
             }}
             onReject={(_, reason) => {
               setDemoStatus("rejected");
               setDemoLog(
-                `Ditolak dengan alasan "${reason}". Di aplikasi utama, LangGraph langsung mengembalikan state ke planner untuk menyusun revisi baru.`
+                `Ditolak dengan alasan "${reason}". Di aplikasi utama, asisten langsung menyusun ulang usulan sesuai masukan Anda.`
               );
             }}
           />
@@ -541,7 +541,7 @@ export default function LandingPage() {
               Siap mencoba asisten operasional UMKM di usaha Anda?
             </h2>
             <p className="text-sm text-[#eee8d5]/85 leading-relaxed">
-              Buat akun, selesaikan 3 tahap onboarding singkat, tambahkan produk pertama, dan biarkan agen menyiapkan toko web Anda.
+              Buat akun, isi 3 langkah singkat pengenalan usaha, tambahkan produk pertama, dan biarkan asisten menyiapkan toko online Anda.
             </p>
           </div>
           <div className="flex flex-col sm:flex-row gap-3 shrink-0">
@@ -578,9 +578,6 @@ export default function LandingPage() {
             </Link>
             <Link href="/register" className="hover:text-[#073642] min-h-10 inline-flex items-center">
               Daftar
-            </Link>
-            <Link href="/design-system" className="hover:text-[#073642] min-h-10 inline-flex items-center">
-              Design System
             </Link>
           </div>
         </div>
