@@ -30,7 +30,7 @@ class OnboardingRequest(BaseModel):
     target_audience: str | None = Field(default=None, max_length=255)
     promo_tone: Literal["santai", "profesional", "promo_hemat"] = "santai"
     whatsapp_number: str | None = Field(default=None, max_length=30)
-    operating_hours: str | None = Field(default=None, max_length=120)
+    operating_hours: str | None = Field(default=None, max_length=500)
 
 
 class StoreUpdateRequest(BaseModel):
@@ -45,7 +45,8 @@ class StoreUpdateRequest(BaseModel):
     target_audience: str | None = Field(default=None, max_length=255)
     promo_tone: Literal["santai", "profesional", "promo_hemat"] | None = None
     whatsapp_number: str | None = Field(default=None, max_length=30)
-    operating_hours: str | None = Field(default=None, max_length=120)
+    operating_hours: str | None = Field(default=None, max_length=500)
+    operating_schedule: dict[str, Any] | None = None
     max_discount_pct: int | None = Field(default=None, ge=0, le=90)
     default_min_stock: int | None = Field(default=None, ge=0, le=10000)
     notification_prefs: NotificationPrefsUpdate | None = None
@@ -67,6 +68,7 @@ class StoreResponse(BaseModel):
     whatsapp_number: str | None
     logo_url: str | None = None
     operating_hours: str | None = None
+    operating_schedule: dict[str, Any] = Field(default_factory=dict)
     max_discount_pct: int = 30
     default_min_stock: int = 5
     notification_prefs: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_NOTIFICATION_PREFS))

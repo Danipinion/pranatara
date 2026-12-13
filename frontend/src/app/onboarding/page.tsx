@@ -26,24 +26,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch, getAccessToken, type UserProfile } from "@/lib/api";
-
-interface RegionItem {
-  id: string;
-  name: string;
-}
-
-const REGION_ACRONYMS = new Set(["DKI", "DI", "NAD"]);
-
-function formatRegionName(raw: string): string {
-  return raw
-    .split(" ")
-    .map((word) => {
-      const upper = word.toUpperCase();
-      if (REGION_ACRONYMS.has(upper)) return upper;
-      return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
-    })
-    .join(" ");
-}
+import { fetchProvinces, fetchRegencies, type RegionItem } from "@/lib/regions";
 
 interface OnboardingState {
   name: string;
@@ -140,14 +123,7 @@ export default function OnboardingPage() {
 
   // Fetch Indonesia provinces (open API, graceful fallback to text input if offline)
   useEffect(() => {
-    fetch("https://www.emsifa.com/api-wilayah-indonesia/api/provinces.json")
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: RegionItem[]) => {
-        if (Array.isArray(data)) {
-          setProvinces(data.map((item) => ({ id: item.id, name: formatRegionName(item.name) })));
-        }
-      })
-      .catch(() => {});
+    fetchProvinces().then(setProvinces);
   }, []);
 
   useEffect(() => {
@@ -155,14 +131,7 @@ export default function OnboardingPage() {
       setCities([]);
       return;
     }
-    fetch(`https://www.emsifa.com/api-wilayah-indonesia/api/regencies/${selectedProvinceId}.json`)
-      .then((res) => (res.ok ? res.json() : []))
-      .then((data: RegionItem[]) => {
-        if (Array.isArray(data)) {
-          setCities(data.map((item) => ({ id: item.id, name: formatRegionName(item.name) })));
-        }
-      })
-      .catch(() => setCities([]));
+    fetchRegencies(selectedProvinceId).then(setCities);
   }, [selectedProvinceId]);
 
   const updateField = <K extends keyof OnboardingState>(key: K, value: OnboardingState[K]) => {

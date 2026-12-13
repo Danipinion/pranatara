@@ -5,6 +5,7 @@ import {
   Bell,
   Camera,
   CheckCircle2,
+  Clock,
   MapPin,
   RefreshCw,
   RotateCcw,
@@ -16,6 +17,10 @@ import {
   Unlink,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  OperatingHoursDialog,
+  normalizeOperatingSchedule,
+} from "@/components/settings/OperatingHoursDialog";
 import {
   SettingsSidebarLayout,
   type SettingsCategoryItem,
@@ -48,8 +53,10 @@ import {
   apiFetch,
   type IntegrationsState,
   type NotificationPrefs,
+  type OperatingScheduleMap,
   type StoreProfile,
 } from "@/lib/api";
+import { fetchProvinces, fetchRegencies, type RegionItem } from "@/lib/regions";
 
 export type StoreCategory = "profil" | "lokasi" | "agen" | "notifikasi" | "integrasi";
 
@@ -70,6 +77,7 @@ interface StoreFormState {
   address: string;
   whatsapp_number: string;
   operating_hours: string;
+  operating_schedule: OperatingScheduleMap;
   scale: "mikro" | "kecil" | "menengah";
   target_audience: string;
   promo_tone: "santai" | "profesional" | "promo_hemat";
@@ -155,6 +163,10 @@ function buildInitialForm(store: StoreProfile): StoreFormState {
     address: store.address || "",
     whatsapp_number: store.whatsapp_number || "",
     operating_hours: store.operating_hours || "",
+    operating_schedule: normalizeOperatingSchedule(
+      store.operating_schedule,
+      store.operating_hours
+    ),
     scale,
     target_audience: store.target_audience || "",
     promo_tone: promoTone,
@@ -207,6 +219,10 @@ export function StoreSettingsTab({
   const [saving, setSaving] = useState(false);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [deletingLogo, setDeletingLogo] = useState(false);
+  const [hoursDialogOpen, setHoursDialogOpen] = useState(false);
+  const [provinces, setProvinces] = useState<RegionItem[]>([]);
+  const [cities, setCities] = useState<RegionItem[]>([]);
+  const [selectedProvinceId, setSelectedProvinceId] = useState("");
   const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialForm = useMemo(() => buildInitialForm(store), [store]);
@@ -215,6 +231,29 @@ export function StoreSettingsTab({
   useEffect(() => {
     setForm(buildInitialForm(store));
   }, [store]);
+
+  useEffect(() => {
+    fetchProvinces().then(setProvinces);
+  }, []);
+
+  useEffect(() => {
+    if (provinces.length === 0 || !form.province.trim()) {
+      setSelectedProvinceId("");
+      return;
+    }
+    const matched = provinces.find(
+      (p) => p.name.toLowerCase() === form.province.trim().toLowerCase()
+    );
+    setSelectedProvinceId(matched?.id || "");
+  }, [provinces, form.province]);
+
+  useEffect(() => {
+    if (!selectedProvinceId) {
+      setCities([]);
+      return;
+    }
+    fetchRegencies(selectedProvinceId).then(setCities);
+  }, [selectedProvinceId]);
 
   const isDirty = useMemo(
     () => JSON.stringify(form) !== JSON.stringify(initialForm),
@@ -298,6 +337,7 @@ export function StoreSettingsTab({
             address: form.address.trim() || null,
             whatsapp_number: form.whatsapp_number.trim() || null,
             operating_hours: form.operating_hours.trim() || null,
+            operating_schedule: form.operating_schedule,
             scale: form.scale,
             target_audience: form.target_audience.trim() || null,
             promo_tone: form.promo_tone,
@@ -916,26 +956,75 @@ export function StoreSettingsTab({
               </div>
 
               <div className="grid gap-5 sm:grid-cols-2">
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <Label htmlFor="set-prov">Provinsi</Label>
-                  <Input
-                    id="set-prov"
-                    value={form.province}
-                    onChange={(e) => setForm((p) => ({ ...p, province: e.target.value }))}
-                    placeholder="Nama provinsi"
-                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                  />
+                  {provinces.length > 0 ? (
+                    <Select
+                      value={form.province}
+                      onValueChange={(provName) => {
+                        const val = provName ?? "";
+                        const found = provinces.find((p) => p.name === val);
+                        setSelectedProvinceId(found?.id || "");
+                        setForm((p) => ({ ...p, province: val, city: "" }));
+                      }}
+                    >
+                      <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
+                        <SelectValue>{form.province || "Pilih provinsi"}</SelectValue>
+                      </SelectTrigger>
+                      <SelectContent className="max-h-64 bg-[#fefbf3] border-[#dcd4be]">
+                        {provinces.map((p) => (
+                          <SelectItem key={p.id} value={p.name}>
+                            {p.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id="set-prov"
+                      value={form.province}
+                      onChange={(e) => setForm((p) => ({ ...p, province: e.target.value }))}
+                      placeholder="Nama provinsi"
+                      className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                    />
+                  )}
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2 min-w-0">
                   <Label htmlFor="set-city">Kota / Kabupaten</Label>
-                  <Input
-                    id="set-city"
-                    value={form.city}
-                    onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
-                    placeholder="Nama kota atau kabupaten"
-                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                  />
+                  {provinces.length > 0 ? (
+                    <Select
+                      value={form.city}
+                      disabled={!selectedProvinceId || cities.length === 0}
+                      onValueChange={(val) =>
+                        setForm((p) => ({ ...p, city: val ?? "" }))
+                      }
+                    >
+                      <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
+                        <SelectValue>
+                          {form.city ||
+                            (selectedProvinceId
+                              ? "Pilih kota / kabupaten"
+                              : "Pilih provinsi dulu")}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent className="max-h-64 bg-[#fefbf3] border-[#dcd4be]">
+                        {cities.map((c) => (
+                          <SelectItem key={c.id} value={c.name}>
+                            {c.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      id="set-city"
+                      value={form.city}
+                      onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
+                      placeholder="Nama kota atau kabupaten"
+                      className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                    />
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -951,14 +1040,23 @@ export function StoreSettingsTab({
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="set-hours">Jam Operasional</Label>
-                  <Input
-                    id="set-hours"
-                    value={form.operating_hours}
-                    onChange={(e) => setForm((p) => ({ ...p, operating_hours: e.target.value }))}
-                    placeholder="Senin - Sabtu, 08.00 - 20.00"
-                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                  />
+                  <Label>Jam Operasional</Label>
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0 min-h-11 px-3 py-2 rounded-md border border-[#dcd4be] bg-[#fdf6e3] text-sm text-[#073642] flex items-center">
+                      <span className={form.operating_hours ? "truncate" : "text-[#586e75]"}>
+                        {form.operating_hours || "Belum diatur"}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setHoursDialogOpen(true)}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5] shrink-0"
+                    >
+                      <Clock className="h-4 w-4 mr-2" />
+                      Atur
+                    </Button>
+                  </div>
                 </div>
               </div>
 
@@ -1162,6 +1260,19 @@ export function StoreSettingsTab({
             </div>
           </div>
           </form>
+
+          <OperatingHoursDialog
+            open={hoursDialogOpen}
+            onOpenChange={setHoursDialogOpen}
+            schedule={form.operating_schedule}
+            onApply={(nextSchedule, summaryText) =>
+              setForm((p) => ({
+                ...p,
+                operating_schedule: nextSchedule,
+                operating_hours: summaryText,
+              }))
+            }
+          />
         </div>
       )}
     </SettingsSidebarLayout>
