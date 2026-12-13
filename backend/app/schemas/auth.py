@@ -66,6 +66,11 @@ class TokenResponse(BaseModel):
     session_id: int
 
 
+class UserUpdateRequest(BaseModel):
+    username: str | None = Field(default=None, min_length=3, max_length=100)
+    phone_number: str | None = Field(default=None, max_length=30)
+
+
 class UserResponse(BaseModel):
     id: int
     email: str
@@ -73,6 +78,7 @@ class UserResponse(BaseModel):
     role: str
     phone_number: str | None
     has_store: bool
+    is_verified: bool = True
     created_at: datetime
 
 
