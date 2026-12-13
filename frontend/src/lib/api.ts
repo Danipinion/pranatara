@@ -82,6 +82,11 @@ export interface StoreProfile {
   operating_schedule?: OperatingScheduleMap;
   max_discount_pct?: number;
   default_min_stock?: number;
+  ai_payment_methods?: string[];
+  ai_delivery_options?: string[];
+  ai_oos_behavior?: "suggest_alternative" | "allow_preorder" | "notify_only" | string;
+  ai_return_policy?: string | null;
+  ai_extra_notes?: string | null;
   storefront_status?: StorefrontStatus | string;
   notification_prefs?: NotificationPrefs;
   theme_config: Record<string, unknown>;

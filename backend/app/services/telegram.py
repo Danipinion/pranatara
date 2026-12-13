@@ -8,6 +8,25 @@ from app.core.config import settings
 from app.models.models import IntegrationConnection
 
 _BOT_TOKEN_PATTERN = re.compile(r"bot\d+:[A-Za-z0-9_-]+")
+_RAW_BOT_TOKEN_PATTERN = re.compile(r"^\d+:[A-Za-z0-9_-]{20,}$")
+_PLACEHOLDER_VALUES = {
+    "your_telegram_bot_token",
+    "your_channel_id",
+    "changeme",
+    "none",
+    "null",
+}
+
+
+def is_valid_telegram_env_config() -> bool:
+    """Return True only when env fallback contains a real Telegram bot token and channel ID."""
+    token = (settings.TELEGRAM_BOT_TOKEN or "").strip()
+    channel = (settings.TELEGRAM_CHANNEL_ID or "").strip()
+    if not token or not channel:
+        return False
+    if token.lower() in _PLACEHOLDER_VALUES or channel.lower() in _PLACEHOLDER_VALUES:
+        return False
+    return bool(_RAW_BOT_TOKEN_PATTERN.match(token))
 
 
 def _sanitize_error(message: str, bot_token: str | None = None) -> str:
@@ -67,10 +86,10 @@ def resolve_telegram_credentials(
             if decrypted:
                 return decrypted, conn.channel_id, "store_integration", conn.channel_label
 
-    if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHANNEL_ID:
+    if is_valid_telegram_env_config():
         return (
-            settings.TELEGRAM_BOT_TOKEN,
-            settings.TELEGRAM_CHANNEL_ID,
+            settings.TELEGRAM_BOT_TOKEN.strip(),
+            settings.TELEGRAM_CHANNEL_ID.strip(),
             "env_fallback",
             None,
         )

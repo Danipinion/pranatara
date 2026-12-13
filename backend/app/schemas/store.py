@@ -49,6 +49,11 @@ class StoreUpdateRequest(BaseModel):
     operating_schedule: dict[str, Any] | None = None
     max_discount_pct: int | None = Field(default=None, ge=0, le=90)
     default_min_stock: int | None = Field(default=None, ge=0, le=10000)
+    ai_payment_methods: list[str] | None = Field(default=None, max_length=10)
+    ai_delivery_options: list[str] | None = Field(default=None, max_length=10)
+    ai_oos_behavior: Literal["suggest_alternative", "allow_preorder", "notify_only"] | None = None
+    ai_return_policy: str | None = Field(default=None, max_length=200)
+    ai_extra_notes: str | None = Field(default=None, max_length=500)
     notification_prefs: NotificationPrefsUpdate | None = None
 
 
@@ -71,6 +76,11 @@ class StoreResponse(BaseModel):
     operating_schedule: dict[str, Any] = Field(default_factory=dict)
     max_discount_pct: int = 30
     default_min_stock: int = 5
+    ai_payment_methods: list[str] = Field(default_factory=list)
+    ai_delivery_options: list[str] = Field(default_factory=list)
+    ai_oos_behavior: str = "suggest_alternative"
+    ai_return_policy: str | None = None
+    ai_extra_notes: str | None = None
     notification_prefs: dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_NOTIFICATION_PREFS))
     theme_config: dict
     draft_theme_config: dict = Field(default_factory=dict)
@@ -78,6 +88,20 @@ class StoreResponse(BaseModel):
     storefront_status: str = "draft"
     last_published_at: datetime | None = None
     created_at: datetime
+
+    @field_validator("ai_payment_methods", "ai_delivery_options", mode="before")
+    @classmethod
+    def normalize_string_list(cls, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(v).strip() for v in value if isinstance(v, str) and v.strip()]
+
+    @field_validator("ai_oos_behavior", mode="before")
+    @classmethod
+    def normalize_oos_behavior(cls, value: Any) -> str:
+        if value in ("suggest_alternative", "allow_preorder", "notify_only"):
+            return value
+        return "suggest_alternative"
 
     @field_validator("notification_prefs", mode="before")
     @classmethod
