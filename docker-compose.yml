@@ -42,6 +42,8 @@ services:
     env_file:
       - .env
     environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-pranatara}
+      MINIO_ENDPOINT: http://minio:9000
       SMTP_HOST: mailpit
       SMTP_PORT: "1025"
       SMTP_USE_TLS: "false"

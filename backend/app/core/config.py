@@ -5,7 +5,8 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     PROJECT_NAME: str = "Pranatara API"
-    DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/pranatara"
+    DATABASE_URL: str = "postgresql+psycopg://postgres:postgres@localhost:5432/pranatara"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     # Auth
     JWT_SECRET: str = "change-me-in-production"
