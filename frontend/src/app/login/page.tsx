@@ -112,7 +112,7 @@ export default function LoginPage() {
             id="identifier"
             type="text"
             autoComplete="username"
-            placeholder="nama_toko atau email@domain.com"
+            placeholder="username / email"
             aria-invalid={Boolean(errors.identifier)}
             className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
             {...register("identifier")}
@@ -131,7 +131,7 @@ export default function LoginPage() {
               id="password"
               type={showPassword ? "text" : "password"}
               autoComplete="current-password"
-              placeholder="Masukkan password Anda"
+              placeholder="••••••••"
               aria-invalid={Boolean(errors.password)}
               className="h-11 rounded-md pr-12 bg-[#fdf6e3] border-[#dcd4be]"
               {...register("password")}

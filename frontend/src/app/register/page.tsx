@@ -155,7 +155,7 @@ export default function RegisterPage() {
             id="email"
             type="email"
             autoComplete="email"
-            placeholder="pemilik@usahaanda.com"
+            placeholder="nama@email.com"
             aria-invalid={Boolean(errors.email)}
             className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
             {...register("email")}
@@ -174,7 +174,7 @@ export default function RegisterPage() {
               id="username"
               type="text"
               autoComplete="username"
-              placeholder="kopi_nusantara"
+              placeholder="username"
               aria-invalid={Boolean(errors.username)}
               className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
               {...register("username")}
@@ -192,7 +192,7 @@ export default function RegisterPage() {
               id="phone_number"
               type="tel"
               autoComplete="tel"
-              placeholder="081234567890"
+              placeholder="08xxxxxxxxxx"
               aria-invalid={Boolean(errors.phone_number)}
               className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
               {...register("phone_number")}
@@ -212,7 +212,7 @@ export default function RegisterPage() {
               id="reg-password"
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
-              placeholder="Minimal 8 karakter"
+              placeholder="••••••••"
               aria-invalid={Boolean(errors.password)}
               className="h-11 rounded-md pr-12 bg-[#fdf6e3] border-[#dcd4be]"
               {...register("password")}
@@ -239,7 +239,7 @@ export default function RegisterPage() {
             id="confirm_password"
             type={showPassword ? "text" : "password"}
             autoComplete="new-password"
-            placeholder="Ulangi password Anda"
+            placeholder="••••••••"
             aria-invalid={Boolean(errors.confirm_password)}
             className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
             {...register("confirm_password")}

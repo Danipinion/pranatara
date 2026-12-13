@@ -387,7 +387,7 @@ export default function DesignSystemPage() {
                     id="ds-search"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Ketik nama produk, misal: Kopi atau Croissant..."
+                    placeholder="Cari produk..."
                     className="h-11 rounded-md pl-11 pr-20 bg-[#fdf6e3] border-[#dcd4be]"
                   />
                   {searchQuery && (
@@ -410,7 +410,7 @@ export default function DesignSystemPage() {
                   </Label>
                   <Input
                     id="ds-input-normal"
-                    placeholder="Contoh: Kopi Nusantara"
+                    placeholder="Nama usaha"
                     className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
                   />
                 </div>
@@ -472,7 +472,7 @@ export default function DesignSystemPage() {
                 <Textarea
                   id="ds-textarea"
                   rows={3}
-                  placeholder="Contoh: Fokus promosikan produk dengan margin di atas 25 persen..."
+                  placeholder="Tulis catatan..."
                   className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3.5"
                 />
               </div>

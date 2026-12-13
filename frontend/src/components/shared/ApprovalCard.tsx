@@ -94,7 +94,7 @@ export function ApprovalCard({
           ) : (
             <div className="space-y-3">
               <Textarea
-                placeholder="Tulis alasan penolakan agar agen merevisi usulannya..."
+                placeholder="Alasan penolakan..."
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 rows={3}
