@@ -1,11 +1,12 @@
 import hashlib
 import json
+import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -29,7 +30,13 @@ from app.schemas.store import (
     StoreResponse,
     StoreUpdateRequest,
 )
+from app.services.storage import (
+    delete_minio_object_by_url,
+    upload_store_logo,
+    validate_image_upload,
+)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/stores", tags=["Stores & Onboarding"])
 
 SECTOR_DEFAULT_THEME = {
@@ -236,6 +243,69 @@ def complete_onboarding(
     return store
 
 
+@router.post("/me/logo", response_model=StoreResponse)
+async def upload_my_store_logo(
+    file: UploadFile = File(...),
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    data, content_type, ext = await validate_image_upload(file, label="logo usaha")
+    try:
+        new_logo_url = upload_store_logo(store.id, data, content_type, ext)
+    except Exception as exc:
+        logger.exception("Failed uploading store logo")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Logo usaha belum bisa disimpan saat ini. Silakan coba lagi sebentar.",
+        ) from exc
+
+    old_logo_url = store.logo_url
+    store.logo_url = new_logo_url
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="store_logo_updated",
+        entity_type="store",
+        entity_id=str(store.id),
+        summary="Memperbarui logo profil usaha.",
+        metadata={"logo_url": new_logo_url},
+    )
+    db.commit()
+    db.refresh(store)
+
+    if old_logo_url and old_logo_url != new_logo_url:
+        delete_minio_object_by_url(old_logo_url)
+
+    return store
+
+
+@router.delete("/me/logo", response_model=StoreResponse)
+def delete_my_store_logo(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    old_logo_url = store.logo_url
+    if old_logo_url:
+        store.logo_url = None
+        _record_audit(
+            db,
+            store_id=store.id,
+            actor_user_id=user.id,
+            event_type="store_logo_deleted",
+            entity_type="store",
+            entity_id=str(store.id),
+            summary="Menghapus logo profil usaha.",
+        )
+        db.commit()
+        db.refresh(store)
+        delete_minio_object_by_url(old_logo_url)
+
+    return store
+
+
 @router.get("/check-slug", response_model=SlugCheckResponse)
 def check_slug_availability(
     slug: str = Query(..., min_length=1, max_length=150),
@@ -319,6 +389,69 @@ def update_my_store(
     )
     db.commit()
     db.refresh(store)
+    return store
+
+
+@router.post("/me/logo", response_model=StoreResponse)
+async def upload_my_store_logo(
+    file: UploadFile = File(...),
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    data, content_type, ext = await validate_image_upload(file, label="logo usaha")
+    try:
+        new_logo_url = upload_store_logo(store.id, data, content_type, ext)
+    except Exception as exc:
+        logger.exception("Failed uploading store logo")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Logo usaha belum bisa disimpan saat ini. Silakan coba lagi sebentar.",
+        ) from exc
+
+    old_logo_url = store.logo_url
+    store.logo_url = new_logo_url
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="store_logo_updated",
+        entity_type="store",
+        entity_id=str(store.id),
+        summary="Memperbarui logo profil usaha.",
+        metadata={"logo_url": new_logo_url},
+    )
+    db.commit()
+    db.refresh(store)
+
+    if old_logo_url and old_logo_url != new_logo_url:
+        delete_minio_object_by_url(old_logo_url)
+
+    return store
+
+
+@router.delete("/me/logo", response_model=StoreResponse)
+def delete_my_store_logo(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    old_logo_url = store.logo_url
+    if old_logo_url:
+        store.logo_url = None
+        _record_audit(
+            db,
+            store_id=store.id,
+            actor_user_id=user.id,
+            event_type="store_logo_deleted",
+            entity_type="store",
+            entity_id=str(store.id),
+            summary="Menghapus logo profil usaha.",
+        )
+        db.commit()
+        db.refresh(store)
+        delete_minio_object_by_url(old_logo_url)
+
     return store
 
 

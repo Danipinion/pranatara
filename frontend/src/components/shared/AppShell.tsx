@@ -255,9 +255,18 @@ export function AppShell({
 
           {store && !sidebarCollapsed && (
             <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3] px-3 py-2 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-[#073642] truncate">{store.name}</p>
-                <p className="text-[11px] text-[#586e75] truncate">Status toko web</p>
+              <div className="flex items-center gap-2.5 min-w-0">
+                {store.logo_url && (
+                  <img
+                    src={store.logo_url}
+                    alt={store.name}
+                    className="h-7 w-7 rounded object-cover border border-[#dcd4be] shrink-0"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#073642] truncate">{store.name}</p>
+                  <p className="text-[11px] text-[#586e75] truncate">Status toko web</p>
+                </div>
               </div>
               <Badge
                 variant="outline"

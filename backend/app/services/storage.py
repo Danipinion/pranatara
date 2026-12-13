@@ -4,8 +4,16 @@ import uuid
 import boto3
 from botocore.client import Config
 from botocore.exceptions import ClientError
+from fastapi import HTTPException, UploadFile, status
 
 from app.core.config import settings
+
+ALLOWED_IMAGE_TYPES: dict[str, str] = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+MAX_IMAGE_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 def _get_s3_client():
@@ -38,8 +46,35 @@ def _ensure_public_bucket(client, bucket: str) -> None:
         client.put_bucket_policy(Bucket=bucket, Policy=json.dumps(policy))
 
 
+async def validate_image_upload(
+    file: UploadFile,
+    label: str = "gambar",
+) -> tuple[bytes, str, str]:
+    """Validate uploaded JPG/PNG/WebP image size and return (bytes, content_type, ext)."""
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Format {label} harus JPG, PNG, atau WebP.",
+        )
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"File {label} tidak boleh kosong.",
+        )
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Ukuran {label} maksimal 5 MB.",
+        )
+
+    return data, content_type, ALLOWED_IMAGE_TYPES[content_type]
+
+
 def _upload_image_object(file_bytes: bytes, content_type: str, key: str) -> str:
-    """Upload image bytes to MinIO under the configured bucket and return the public URL."""
+    """Upload image bytes to storage bucket and return the public URL."""
     client = _get_s3_client()
     bucket = settings.MINIO_BUCKET
     _ensure_public_bucket(client, bucket)
@@ -55,19 +90,25 @@ def _upload_image_object(file_bytes: bytes, content_type: str, key: str) -> str:
 
 
 def upload_product_image(file_bytes: bytes, content_type: str, extension: str) -> str:
-    """Upload product image bytes to MinIO and return the public URL."""
+    """Upload product image bytes and return the public URL."""
     key = f"products/{uuid.uuid4().hex}.{extension}"
     return _upload_image_object(file_bytes, content_type, key)
 
 
 def upload_user_avatar(user_id: int, file_bytes: bytes, content_type: str, extension: str) -> str:
-    """Upload user profile photo bytes to MinIO and return the public URL."""
+    """Upload user profile photo bytes and return the public URL."""
     key = f"avatars/{user_id}/{uuid.uuid4().hex}.{extension}"
     return _upload_image_object(file_bytes, content_type, key)
 
 
+def upload_store_logo(store_id: int, file_bytes: bytes, content_type: str, extension: str) -> str:
+    """Upload store logo bytes and return the public URL."""
+    key = f"stores/{store_id}/logo-{uuid.uuid4().hex}.{extension}"
+    return _upload_image_object(file_bytes, content_type, key)
+
+
 def delete_minio_object_by_url(url: str | None) -> None:
-    """Best-effort deletion of a MinIO object referenced by its public URL."""
+    """Best-effort deletion of a stored object referenced by its public URL."""
     if not url:
         return
     base_prefix = f"{settings.MINIO_PUBLIC_URL.rstrip('/')}/{settings.MINIO_BUCKET}/"

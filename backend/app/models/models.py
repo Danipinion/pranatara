@@ -89,6 +89,7 @@ class Store(Base):
     target_audience: Mapped[str | None] = mapped_column(String(255), nullable=True)
     promo_tone: Mapped[str] = mapped_column(String(50), default="santai")
     whatsapp_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    logo_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
     draft_theme_config: Mapped[dict] = mapped_column(JSON, default=dict)
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)

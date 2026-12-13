@@ -40,14 +40,11 @@ from app.schemas.auth import (
     VerifyOTPRequest,
 )
 from app.services.email import send_otp_email
-from app.services.storage import delete_minio_object_by_url, upload_user_avatar
-
-ALLOWED_AVATAR_TYPES = {
-    "image/jpeg": "jpg",
-    "image/png": "png",
-    "image/webp": "webp",
-}
-MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 5 MB
+from app.services.storage import (
+    delete_minio_object_by_url,
+    upload_user_avatar,
+    validate_image_upload,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
@@ -601,29 +598,11 @@ async def upload_me_avatar(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    content_type = (file.content_type or "").lower()
-    if content_type not in ALLOWED_AVATAR_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Format foto profil harus JPG, PNG, atau WebP.",
-        )
-
-    data = await file.read()
-    if not data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File foto tidak boleh kosong.",
-        )
-    if len(data) > MAX_AVATAR_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ukuran foto profil maksimal 5 MB.",
-        )
-
-    ext = ALLOWED_AVATAR_TYPES[content_type]
+    data, content_type, ext = await validate_image_upload(file, label="foto profil")
     try:
         new_avatar_url = upload_user_avatar(user.id, data, content_type, ext)
     except Exception as exc:
+        logger.exception("Failed uploading user avatar")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Foto belum bisa disimpan saat ini. Silakan coba lagi sebentar.",
