@@ -18,7 +18,7 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models.models import EmailOTP, User, UserSession
+from app.models.models import AuditEvent, EmailOTP, User, UserSession
 from app.schemas.auth import (
     GoogleAuthRequest,
     LoginRequest,
@@ -30,6 +30,7 @@ from app.schemas.auth import (
     SessionResponse,
     TokenResponse,
     UserResponse,
+    UserUpdateRequest,
     VerifyOTPRequest,
 )
 from app.services.email import send_otp_email
@@ -334,8 +335,7 @@ def refresh_access_token(payload: RefreshRequest, db: Session = Depends(get_db))
     )
 
 
-@router.get("/me", response_model=UserResponse)
-def get_me(user: User = Depends(get_current_user)):
+def _serialize_user(user: User) -> UserResponse:
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -343,8 +343,68 @@ def get_me(user: User = Depends(get_current_user)):
         role=user.role,
         phone_number=user.phone_number,
         has_store=len(user.stores) > 0,
+        is_verified=bool(user.is_verified),
         created_at=user.created_at,
     )
+
+
+@router.get("/me", response_model=UserResponse)
+def get_me(user: User = Depends(get_current_user)):
+    return _serialize_user(user)
+
+
+@router.patch("/me", response_model=UserResponse)
+def update_me(
+    payload: UserUpdateRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    changed_fields: list[str] = []
+
+    if payload.username is not None:
+        cleaned_username = payload.username.strip()
+        if len(cleaned_username) < 3:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Nama pengguna minimal 3 karakter.",
+            )
+        if cleaned_username != user.username:
+            duplicate = (
+                db.query(User)
+                .filter(User.username == cleaned_username, User.id != user.id)
+                .first()
+            )
+            if duplicate:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Nama pengguna sudah dipakai akun lain.",
+                )
+            user.username = cleaned_username
+            changed_fields.append("username")
+
+    if payload.phone_number is not None:
+        cleaned_phone = payload.phone_number.strip() or None
+        if cleaned_phone != user.phone_number:
+            user.phone_number = cleaned_phone
+            changed_fields.append("phone_number")
+
+    if changed_fields:
+        if user.stores:
+            db.add(
+                AuditEvent(
+                    store_id=user.stores[0].id,
+                    actor_user_id=user.id,
+                    event_type="user.profile.updated",
+                    entity_type="user",
+                    entity_id=str(user.id),
+                    summary="Pemilik memperbarui profil akun pengguna.",
+                    metadata_json={"changed_fields": changed_fields},
+                )
+            )
+        db.commit()
+        db.refresh(user)
+
+    return _serialize_user(user)
 
 
 @router.get("/sessions", response_model=list[SessionResponse])

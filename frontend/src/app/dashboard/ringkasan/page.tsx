@@ -249,7 +249,7 @@ export default function RingkasanPage() {
         <Alert
           variant="info"
           title="Akun Pembeli"
-          description="Anda masuk dengan peran pembeli. Kelola keamanan sesi perangkat melalui menu Keamanan."
+          description="Anda masuk dengan peran pembeli. Kelola keamanan sesi perangkat melalui menu Pengaturan > Profil Pengguna > Keamanan."
         />
       </div>
     );
@@ -754,7 +754,7 @@ export default function RingkasanPage() {
               </p>
             </div>
             <Link
-              href="/dashboard/keamanan"
+              href="/dashboard/pengaturan?tab=profil&kategori=keamanan"
               className="text-xs font-semibold text-[#1b6e68] hover:underline min-h-11 inline-flex items-center"
             >
               Lihat Riwayat Lengkap

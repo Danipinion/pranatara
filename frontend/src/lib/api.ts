@@ -36,6 +36,7 @@ export interface UserProfile {
   role: "merchant" | "customer";
   phone_number: string | null;
   has_store: boolean;
+  is_verified?: boolean;
   created_at: string;
 }
 

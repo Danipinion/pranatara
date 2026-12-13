@@ -14,7 +14,6 @@ import {
   PanelLeftOpen,
   Receipt,
   Settings,
-  ShieldCheck,
   Store,
   X,
 } from "lucide-react";
@@ -47,7 +46,6 @@ const NAV_ITEMS = [
   { href: "/dashboard/agen", label: "Agen AI", mobileLabel: "Agen", icon: Bot },
   { href: "/dashboard/promosi", label: "Promosi", mobileLabel: "Promosi", icon: CalendarRange },
   { href: "/dashboard/pengaturan", label: "Pengaturan", mobileLabel: "Atur", icon: Settings },
-  { href: "/dashboard/keamanan", label: "Keamanan", mobileLabel: "Aman", icon: ShieldCheck },
 ];
 
 const MOBILE_PRIMARY_HREFS = [

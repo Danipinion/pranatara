@@ -38,7 +38,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, type TabItem } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { UserProfileTab, type ProfileCategory } from "@/components/settings/UserProfileTab";
 import {
   apiFetch,
   type IntegrationsState,
@@ -127,9 +129,60 @@ function formatDateTimeId(value: string | null | undefined): string {
   })} WIB`;
 }
 
+type SettingsTab = "usaha" | "profil";
+
 export default function PengaturanPage() {
-  const { store, refreshWorkspace } = useDashboard();
+  const { user, store, refreshWorkspace } = useDashboard();
+  const [activeTab, setActiveTab] = useState<SettingsTab>(store ? "usaha" : "profil");
+  const [profileCategory, setProfileCategory] = useState<ProfileCategory>("profil");
   const [saving, setSaving] = useState(false);
+  const [profileDirty, setProfileDirty] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get("tab");
+    const catParam = params.get("kategori");
+    if (tabParam === "profil" || tabParam === "usaha") {
+      setActiveTab(tabParam);
+    } else if (!store) {
+      setActiveTab("profil");
+    }
+    if (catParam === "keamanan" || catParam === "profil") {
+      setProfileCategory(catParam);
+      if (catParam === "keamanan" && tabParam !== "usaha") {
+        setActiveTab("profil");
+      }
+    }
+  }, [store]);
+
+  const handleTabChange = (id: string) => {
+    const nextTab: SettingsTab = id === "profil" ? "profil" : "usaha";
+    setActiveTab(nextTab);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", nextTab);
+    if (nextTab === "usaha") {
+      url.searchParams.delete("kategori");
+    } else {
+      url.searchParams.set("kategori", profileCategory);
+    }
+    window.history.replaceState({}, "", url.toString());
+  };
+
+  const handleProfileCategoryChange = (cat: ProfileCategory) => {
+    setProfileCategory(cat);
+    const url = new URL(window.location.href);
+    url.searchParams.set("tab", "profil");
+    url.searchParams.set("kategori", cat);
+    window.history.replaceState({}, "", url.toString());
+  };
+
+  const tabItems: TabItem[] = useMemo(
+    () => [
+      { id: "usaha", label: "Pengaturan Usaha" },
+      { id: "profil", label: "Profil Pengguna" },
+    ],
+    []
+  );
 
   const initialForm = useMemo(() => buildInitialForm(store), [store]);
   const [form, setForm] = useState<StoreFormState>(initialForm);
@@ -140,19 +193,21 @@ export default function PengaturanPage() {
   }, [store]);
 
   const isDirty = useMemo(
-    () => JSON.stringify(form) !== JSON.stringify(initialForm),
-    [form, initialForm]
+    () => (store ? JSON.stringify(form) !== JSON.stringify(initialForm) : false),
+    [form, initialForm, store]
   );
 
+  const hasUnsavedChanges = isDirty || profileDirty;
+
   useEffect(() => {
-    if (!isDirty) return;
+    if (!hasUnsavedChanges) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [isDirty]);
+  }, [hasUnsavedChanges]);
 
   // Telegram Integration state
   const [integrations, setIntegrations] = useState<IntegrationsState | null>(null);
@@ -194,15 +249,7 @@ export default function PengaturanPage() {
     loadIntegrations();
   }, [loadIntegrations]);
 
-  if (!store) {
-    return (
-      <Alert
-        variant="info"
-        title="Pengaturan Toko Tidak Tersedia"
-        description="Halaman pengaturan usaha khusus untuk akun pemilik UMKM."
-      />
-    );
-  }
+  const telegram = integrations?.telegram;
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -338,29 +385,51 @@ export default function PengaturanPage() {
     }
   };
 
-  const telegram = integrations?.telegram;
-
   return (
-    <div className="space-y-8 max-w-4xl">
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-[#dcd4be] pb-6">
-        <div className="space-y-1">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#073642]">
-            Pengaturan Usaha
-          </h1>
-          <p className="text-sm text-[#586e75]">
-            Kelola profil toko, kontak, batasan preferensi agen AI, serta sambungan kanal promosi Anda.
-          </p>
+    <div className="space-y-6 w-full">
+      <header className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#073642]">
+              Pengaturan
+            </h1>
+            <p className="text-sm text-[#586e75]">
+              Kelola pengaturan usaha, preferensi agen AI, sambungan kanal, dan profil akun pengguna Anda.
+            </p>
+          </div>
+          {hasUnsavedChanges && (
+            <Badge
+              variant="outline"
+              className="rounded-md bg-[#856400]/15 text-[#856400] border-[#856400]/30 px-3 py-1 text-xs self-start"
+            >
+              Ada perubahan belum disimpan
+            </Badge>
+          )}
         </div>
-        {isDirty && (
-          <Badge
-            variant="outline"
-            className="rounded-md bg-[#856400]/15 text-[#856400] border-[#856400]/30 px-3 py-1 text-xs self-start"
-          >
-            Ada perubahan belum disimpan
-          </Badge>
-        )}
+
+        <Tabs
+          items={tabItems}
+          activeId={activeTab}
+          onChange={handleTabChange}
+        />
       </header>
 
+      {activeTab === "profil" ? (
+        <UserProfileTab
+          user={user}
+          activeCategory={profileCategory}
+          onCategoryChange={handleProfileCategoryChange}
+          onUpdated={refreshWorkspace}
+          onDirtyChange={setProfileDirty}
+        />
+      ) : !store ? (
+        <Alert
+          variant="info"
+          title="Pengaturan Toko Tidak Tersedia"
+          description="Tab pengaturan usaha khusus untuk akun pemilik UMKM yang sudah membuat toko."
+        />
+      ) : (
+        <div className="space-y-8">
       <form onSubmit={handleSave} className="space-y-6">
         {/* Section 1: Profil Usaha */}
         <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
@@ -437,7 +506,7 @@ export default function PengaturanPage() {
                 id="set-aud"
                 value={form.target_audience}
                 onChange={(e) => setForm((p) => ({ ...p, target_audience: e.target.value }))}
-                placeholder="Contoh: Warga sekitar, mahasiswa, keluarga"
+                placeholder="Segmen pembeli utama"
                 className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
               />
             </div>
@@ -450,7 +519,7 @@ export default function PengaturanPage() {
               rows={2}
               value={form.description}
               onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-              placeholder="Ceritakan produk atau layanan utama usaha Anda..."
+              placeholder="Deskripsi singkat usaha"
               className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
             />
           </div>
@@ -509,7 +578,7 @@ export default function PengaturanPage() {
                 id="set-hours"
                 value={form.operating_hours}
                 onChange={(e) => setForm((p) => ({ ...p, operating_hours: e.target.value }))}
-                placeholder="Contoh: Senin - Sabtu, 08.00 - 20.00 WIB"
+                placeholder="Senin - Sabtu, 08.00 - 20.00"
                 className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
               />
             </div>
@@ -522,7 +591,7 @@ export default function PengaturanPage() {
               rows={2}
               value={form.address}
               onChange={(e) => setForm((p) => ({ ...p, address: e.target.value }))}
-              placeholder="Nama jalan, nomor, patokan sekitar..."
+              placeholder="Alamat lengkap usaha"
               className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
             />
           </div>
@@ -870,7 +939,7 @@ export default function PengaturanPage() {
                     id="tg-label"
                     value={channelLabel}
                     onChange={(e) => setChannelLabel(e.target.value)}
-                    placeholder="Contoh: Info Promo Toko"
+                    placeholder="Label channel"
                     className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
                   />
                 </div>
@@ -944,6 +1013,8 @@ export default function PengaturanPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+        </div>
+      )}
     </div>
   );
 }
