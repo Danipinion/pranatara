@@ -275,7 +275,7 @@ function VerifyOTPContent() {
       <div className="flex items-center gap-2.5 rounded-md border border-[#dcd4be] bg-[#eee8d5]/60 px-3.5 py-2.5 text-xs text-[#586e75]">
         <Mail className="h-4 w-4 text-[#1b6e68] shrink-0" />
         <span className="truncate">
-          {isFromRegister ? "OTP Pendaftaran" : "OTP Login"} ke {maskedEmail} (berlaku 5 menit)
+          {isFromRegister ? "OTP Pendaftaran" : "OTP Login"} ke {maskedEmail}
         </span>
       </div>
 

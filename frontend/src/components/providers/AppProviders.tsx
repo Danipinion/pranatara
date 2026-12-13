@@ -23,7 +23,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const content = (
     <QueryClientProvider client={queryClient}>
       {children}
-      <Toaster position="top-right" richColors />
+      <Toaster position="top-right" />
     </QueryClientProvider>
   );
 
