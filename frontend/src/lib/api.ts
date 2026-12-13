@@ -69,6 +69,7 @@ export interface StoreProfile {
   target_audience: string | null;
   promo_tone: string;
   whatsapp_number: string | null;
+  logo_url?: string | null;
   operating_hours?: string | null;
   max_discount_pct?: number;
   default_min_stock?: number;

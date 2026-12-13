@@ -22,7 +22,7 @@ class NotificationPrefsUpdate(BaseModel):
 class OnboardingRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=150)
     sector: Literal["kuliner", "ritel", "jasa"]
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=500)
     address: str = Field(..., min_length=5, max_length=500)
     city: str = Field(..., min_length=2, max_length=100)
     province: str = Field(..., min_length=2, max_length=100)
@@ -37,7 +37,7 @@ class StoreUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=150)
     slug: str | None = Field(default=None, min_length=3, max_length=150)
     sector: Literal["kuliner", "ritel", "jasa"] | None = None
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=500)
     address: str | None = Field(default=None, min_length=5, max_length=500)
     city: str | None = Field(default=None, min_length=2, max_length=100)
     province: str | None = Field(default=None, min_length=2, max_length=100)
@@ -65,6 +65,7 @@ class StoreResponse(BaseModel):
     target_audience: str | None
     promo_tone: str
     whatsapp_number: str | None
+    logo_url: str | None = None
     operating_hours: str | None = None
     max_discount_pct: int = 30
     default_min_stock: int = 5
@@ -126,7 +127,7 @@ class StorefrontDraftUpdateRequest(BaseModel):
     slug: str | None = Field(default=None, min_length=3, max_length=150)
     operating_hours: str | None = Field(default=None, max_length=120)
     name: str | None = Field(default=None, min_length=2, max_length=150)
-    description: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=500)
     whatsapp_number: str | None = Field(default=None, max_length=30)
 
 

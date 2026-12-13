@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
+  Camera,
   CheckCircle2,
   MapPin,
   RefreshCw,
@@ -11,6 +12,7 @@ import {
   Send,
   SlidersHorizontal,
   Store,
+  Trash2,
   Unlink,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -185,6 +187,16 @@ function formatDateTimeId(value: string | null | undefined): string {
   })} WIB`;
 }
 
+function getStoreInitials(name: string): string {
+  const cleaned = name.trim();
+  if (!cleaned) return "TK";
+  const parts = cleaned.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
 export function StoreSettingsTab({
   store,
   activeCategory,
@@ -193,6 +205,9 @@ export function StoreSettingsTab({
   onDirtyChange,
 }: StoreSettingsTabProps) {
   const [saving, setSaving] = useState(false);
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [deletingLogo, setDeletingLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
 
   const initialForm = useMemo(() => buildInitialForm(store), [store]);
   const [form, setForm] = useState<StoreFormState>(initialForm);
@@ -255,6 +270,10 @@ export function StoreSettingsTab({
       toast.error("Nama usaha minimal 2 karakter.");
       return;
     }
+    if (form.description.trim().length > 500) {
+      toast.error("Deskripsi usaha maksimal 500 karakter.");
+      return;
+    }
     if (Number.isNaN(maxDiscount) || maxDiscount < 0 || maxDiscount > 90) {
       toast.error("Batas maksimal diskon harus antara 0% sampai 90%.");
       return;
@@ -301,6 +320,53 @@ export function StoreSettingsTab({
   const handleReset = () => {
     setForm(initialForm);
     toast.info("Perubahan yang belum disimpan dibatalkan.");
+  };
+
+  const handleLogoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
+    if (!allowed.has(file.type)) {
+      toast.error("Format logo usaha harus JPG, PNG, atau WebP.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Ukuran logo usaha maksimal 5 MB.");
+      return;
+    }
+
+    setUploadingLogo(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      await apiFetch<StoreProfile>(
+        "/api/v1/stores/me/logo",
+        { method: "POST", body },
+        true
+      );
+      await onUpdated();
+      toast.success("Logo usaha berhasil diperbarui.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal mengunggah logo usaha.");
+    } finally {
+      setUploadingLogo(false);
+    }
+  };
+
+  const handleDeleteLogo = async () => {
+    if (!store.logo_url || deletingLogo) return;
+    setDeletingLogo(true);
+    try {
+      await apiFetch<StoreProfile>("/api/v1/stores/me/logo", { method: "DELETE" }, true);
+      await onUpdated();
+      toast.success("Logo usaha berhasil dihapus.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus logo usaha.");
+    } finally {
+      setDeletingLogo(false);
+    }
   };
 
   const handleConnectTelegram = async (e: React.FormEvent) => {
@@ -622,7 +688,103 @@ export function StoreSettingsTab({
           </Dialog>
         </>
       ) : (
-        <form onSubmit={handleSave} className="space-y-6">
+        <div className="space-y-6">
+          {activeCategory === "profil" && (
+            <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="h-16 w-16 rounded-lg border border-[#dcd4be] bg-[#073642] text-[#fdf6e3] overflow-hidden flex items-center justify-center font-semibold text-lg shrink-0">
+                    {store.logo_url ? (
+                      <img
+                        src={store.logo_url}
+                        alt={store.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span>{getStoreInitials(store.name)}</span>
+                    )}
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-lg font-semibold text-[#073642] truncate">
+                        {store.name}
+                      </h2>
+                      <Badge
+                        variant="outline"
+                        className="rounded-md bg-[#eee8d5] text-[#073642] border-[#dcd4be] text-xs"
+                      >
+                        {selectedSectorLabel}
+                      </Badge>
+                      <Badge
+                        variant="outline"
+                        className="rounded-md bg-[#eee8d5] text-[#586e75] border-[#dcd4be] text-xs"
+                      >
+                        {selectedScaleLabel}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-[#586e75] truncate">
+                      Alamat toko web: /toko/{store.slug}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                  <input
+                    ref={logoInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={handleLogoSelected}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={uploadingLogo || deletingLogo}
+                      onClick={() => logoInputRef.current?.click()}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
+                    >
+                      {uploadingLogo ? (
+                        <>
+                          <Spinner size="sm" className="mr-2" />
+                          Mengunggah...
+                        </>
+                      ) : (
+                        <>
+                          <Camera className="h-4 w-4 mr-2" />
+                          {store.logo_url ? "Ubah Logo" : "Unggah Logo"}
+                        </>
+                      )}
+                    </Button>
+
+                    {store.logo_url && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={uploadingLogo || deletingLogo}
+                        onClick={handleDeleteLogo}
+                        className="min-h-11 px-3.5 rounded-md border-[#be2523]/40 bg-[#fdf6e3] text-[#be2523] hover:bg-[#be2523]/10"
+                      >
+                        {deletingLogo ? (
+                          <Spinner size="sm" />
+                        ) : (
+                          <>
+                            <Trash2 className="h-4 w-4 mr-1.5" />
+                            Hapus Logo
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#586e75]">
+                    Logo toko (JPG, PNG, atau WebP, maks. 5 MB).
+                  </p>
+                </div>
+              </div>
+            </section>
+          )}
+
+          <form onSubmit={handleSave} className="space-y-6">
           {activeCategory === "profil" && (
             <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
               <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
@@ -710,14 +872,33 @@ export function StoreSettingsTab({
 
               <div className="space-y-2">
                 <Label htmlFor="set-desc">Deskripsi Usaha</Label>
-                <Textarea
-                  id="set-desc"
-                  rows={3}
-                  value={form.description}
-                  onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-                  placeholder="Deskripsi singkat usaha"
-                  className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
-                />
+                <div className="relative">
+                  <Textarea
+                    id="set-desc"
+                    rows={3}
+                    maxLength={500}
+                    value={form.description}
+                    onChange={(e) =>
+                      setForm((p) => ({
+                        ...p,
+                        description: e.target.value.slice(0, 500),
+                      }))
+                    }
+                    placeholder="Deskripsi singkat usaha"
+                    className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 pb-7 resize-none"
+                  />
+                  <span
+                    className={`pointer-events-none absolute bottom-2 right-3 text-[11px] tabular-nums ${
+                      form.description.length >= 500
+                        ? "font-medium text-[#be2523]"
+                        : form.description.length >= 450
+                          ? "font-medium text-[#856400]"
+                          : "text-[#586e75]"
+                    }`}
+                  >
+                    {form.description.length}/500
+                  </span>
+                </div>
               </div>
             </section>
           )}
@@ -980,7 +1161,8 @@ export function StoreSettingsTab({
               </Button>
             </div>
           </div>
-        </form>
+          </form>
+        </div>
       )}
     </SettingsSidebarLayout>
   );
