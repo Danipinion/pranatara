@@ -10,8 +10,8 @@ fi
 
 case "$MODE" in
   dev)
-    echo "[DEV] Menyalakan PostgreSQL & MinIO via Docker Compose..."
-    docker compose up -d postgres minio
+    echo "[DEV] Menyalakan PostgreSQL, MinIO, & Mailpit via Docker Compose..."
+    docker compose up -d postgres minio mailpit
 
     echo "[DEV] Menjalankan Backend FastAPI (hot-reload)..."
     cd backend

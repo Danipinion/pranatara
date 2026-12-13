@@ -13,7 +13,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:latest
     container_name: pranatara-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -26,6 +26,14 @@ services:
     volumes:
       - minio_data:/data
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: pranatara-mailpit
+    restart: unless-stopped
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
   backend:
     build:
       context: ./backend
@@ -33,11 +41,16 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_USE_TLS: "false"
     ports:
       - "8000:8000"
     depends_on:
       - postgres
       - minio
+      - mailpit
 
   frontend:
     build:

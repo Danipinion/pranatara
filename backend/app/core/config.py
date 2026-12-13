@@ -21,8 +21,9 @@ class Settings(BaseSettings):
     # Auto-Post & Notifications
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_CHANNEL_ID: str = ""
-    SMTP_HOST: str = "sandbox.smtp.mailtrap.io"
-    SMTP_PORT: int = 2525
+    SMTP_HOST: str = "localhost"
+    SMTP_PORT: int = 1025
+    SMTP_USE_TLS: bool = False
     SMTP_USER: str = ""
     SMTP_PASS: str = ""
     SMTP_FROM_EMAIL: str = "no-reply@pranatara.id"

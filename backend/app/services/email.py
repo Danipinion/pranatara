@@ -39,8 +39,8 @@ def send_otp_email(to_email: str, code: str, purpose: str = "login") -> bool:
     </div>
     """
 
-    if not settings.SMTP_USER or not settings.SMTP_PASS:
-        logger.warning("[DEV OTP] SMTP belum diatur. OTP untuk %s (%s): %s", to_email, purpose, code)
+    if not settings.SMTP_HOST:
+        logger.warning("[DEV OTP] SMTP_HOST belum diatur. OTP untuk %s (%s): %s", to_email, purpose, code)
         print(f"[DEV OTP] Email={to_email} | Purpose={purpose} | Code={code}")
         return False
 
@@ -52,8 +52,10 @@ def send_otp_email(to_email: str, code: str, purpose: str = "login") -> bool:
     msg.add_alternative(html_body, subtype="html")
 
     with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-        server.starttls()
-        server.login(settings.SMTP_USER, settings.SMTP_PASS)
+        if settings.SMTP_USE_TLS:
+            server.starttls()
+        if settings.SMTP_USER and settings.SMTP_PASS:
+            server.login(settings.SMTP_USER, settings.SMTP_PASS)
         server.send_message(msg)
 
     return True
