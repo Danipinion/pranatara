@@ -25,6 +25,7 @@ import {
   SettingsSidebarLayout,
   type SettingsCategoryItem,
 } from "@/components/settings/SettingsSidebarLayout";
+import { TelegramConnectDialog } from "@/components/settings/TelegramConnectDialog";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,11 @@ interface StoreFormState {
   promo_tone: "santai" | "profesional" | "promo_hemat";
   max_discount_pct: string;
   default_min_stock: string;
+  ai_payment_methods: string[];
+  ai_delivery_options: string[];
+  ai_oos_behavior: "suggest_alternative" | "allow_preorder" | "notify_only";
+  ai_return_policy: string;
+  ai_extra_notes: string;
   notification_prefs: NotificationPrefs;
 }
 
@@ -96,6 +102,29 @@ const SCALE_OPTIONS: Array<{ value: "mikro" | "kecil" | "menengah"; label: strin
   { value: "mikro", label: "Usaha Mikro" },
   { value: "kecil", label: "Usaha Kecil" },
   { value: "menengah", label: "Usaha Menengah" },
+];
+
+const PAYMENT_METHOD_OPTIONS = [
+  "Tunai / COD",
+  "QRIS",
+  "Transfer Bank",
+  "E-Wallet",
+] as const;
+
+const DELIVERY_OPTIONS = [
+  "Ambil di Toko",
+  "Antar Kurir Lokal",
+  "Ojek Online",
+  "Ekspedisi Reguler",
+] as const;
+
+const OOS_BEHAVIOR_OPTIONS: Array<{
+  value: "suggest_alternative" | "allow_preorder" | "notify_only";
+  label: string;
+}> = [
+  { value: "suggest_alternative", label: "Tawarkan produk lain yang tersedia" },
+  { value: "allow_preorder", label: "Tawarkan pesan pre-order (PO)" },
+  { value: "notify_only", label: "Informasikan stok sedang habis" },
 ];
 
 const STORE_CATEGORIES: SettingsCategoryItem<StoreCategory>[] = [
@@ -172,6 +201,14 @@ function buildInitialForm(store: StoreProfile): StoreFormState {
     promo_tone: promoTone,
     max_discount_pct: String(store.max_discount_pct ?? 30),
     default_min_stock: String(store.default_min_stock ?? 5),
+    ai_payment_methods: Array.isArray(store.ai_payment_methods) ? store.ai_payment_methods : [],
+    ai_delivery_options: Array.isArray(store.ai_delivery_options) ? store.ai_delivery_options : [],
+    ai_oos_behavior:
+      store.ai_oos_behavior === "allow_preorder" || store.ai_oos_behavior === "notify_only"
+        ? store.ai_oos_behavior
+        : "suggest_alternative",
+    ai_return_policy: store.ai_return_policy || "",
+    ai_extra_notes: store.ai_extra_notes || "",
     notification_prefs: {
       new_approval:
         store.notification_prefs?.new_approval ?? DEFAULT_NOTIFICATION_PREFS.new_approval,
@@ -268,10 +305,7 @@ export function StoreSettingsTab({
   const [integrations, setIntegrations] = useState<IntegrationsState | null>(null);
   const [loadingIntegrations, setLoadingIntegrations] = useState(true);
   const [integrationsError, setIntegrationsError] = useState<string | null>(null);
-  const [botToken, setBotToken] = useState("");
-  const [channelId, setChannelId] = useState("");
-  const [channelLabel, setChannelLabel] = useState("");
-  const [connectingTelegram, setConnectingTelegram] = useState(false);
+  const [connectDialogOpen, setConnectDialogOpen] = useState(false);
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(false);
   const [disconnectingTelegram, setDisconnectingTelegram] = useState(false);
@@ -281,12 +315,6 @@ export function StoreSettingsTab({
     try {
       const data = await apiFetch<IntegrationsState>("/api/v1/integrations", {}, true);
       setIntegrations(data);
-      if (data.telegram.channel_id) {
-        setChannelId(data.telegram.channel_id);
-      }
-      if (data.telegram.channel_label) {
-        setChannelLabel(data.telegram.channel_label);
-      }
     } catch (err) {
       setIntegrationsError(
         err instanceof Error ? err.message : "Gagal memuat status integrasi kanal."
@@ -343,6 +371,11 @@ export function StoreSettingsTab({
             promo_tone: form.promo_tone,
             max_discount_pct: maxDiscount,
             default_min_stock: defaultMinStock,
+            ai_payment_methods: form.ai_payment_methods,
+            ai_delivery_options: form.ai_delivery_options,
+            ai_oos_behavior: form.ai_oos_behavior,
+            ai_return_policy: form.ai_return_policy.trim() || null,
+            ai_extra_notes: form.ai_extra_notes.trim() || null,
             notification_prefs: form.notification_prefs,
           }),
         },
@@ -409,36 +442,6 @@ export function StoreSettingsTab({
     }
   };
 
-  const handleConnectTelegram = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (botToken.trim().length < 10 || channelId.trim().length < 2) {
-      toast.error("Token bot (minimal 10 karakter) dan ID channel Telegram wajib diisi.");
-      return;
-    }
-    setConnectingTelegram(true);
-    try {
-      await apiFetch(
-        "/api/v1/integrations/telegram/connect",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            bot_token: botToken.trim(),
-            channel_id: channelId.trim(),
-            channel_label: channelLabel.trim() || null,
-          }),
-        },
-        true
-      );
-      setBotToken("");
-      toast.success("Koneksi kanal Telegram berhasil disimpan.");
-      await loadIntegrations();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal menyambungkan Telegram.");
-    } finally {
-      setConnectingTelegram(false);
-    }
-  };
-
   const handleTestTelegram = async () => {
     setTestingTelegram(true);
     try {
@@ -468,9 +471,6 @@ export function StoreSettingsTab({
     setDisconnectingTelegram(true);
     try {
       await apiFetch("/api/v1/integrations/telegram", { method: "DELETE" }, true);
-      setBotToken("");
-      setChannelId("");
-      setChannelLabel("");
       setDisconnectDialogOpen(false);
       toast.success("Koneksi kanal Telegram telah diputuskan.");
       await loadIntegrations();
@@ -549,138 +549,102 @@ export function StoreSettingsTab({
                   Coba Lagi
                 </Button>
               </div>
-            ) : (
-              <>
-                {telegram?.connected && (
-                  <div className="rounded-lg border border-[#596b00]/30 bg-[#596b00]/10 p-4 space-y-3">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                      <div className="space-y-1 text-xs sm:text-sm text-[#073642]">
-                        <p className="font-semibold text-[#596b00] inline-flex items-center gap-1.5">
-                          <CheckCircle2 className="h-4 w-4" />
-                          Channel Telegram Aktif
-                        </p>
-                        <p>
-                          <span className="text-[#586e75]">Label: </span>
-                          <span className="font-medium">
-                            {telegram.channel_label || "Channel Promosi"}
-                          </span>
-                          {" | "}
-                          <span className="text-[#586e75]">ID Channel: </span>
-                          <span className="font-mono font-medium">
-                            {telegram.channel_id || "-"}
-                          </span>
-                        </p>
-                        <p className="text-xs text-[#586e75]">
-                          Verifikasi terakhir: {formatDateTimeId(telegram.last_verified_at)}. Demi keamanan, token bot disimpan terenkripsi dan tidak pernah ditampilkan kembali.
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 shrink-0">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={testingTelegram}
-                          onClick={handleTestTelegram}
-                          className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5]"
-                        >
-                          {testingTelegram ? (
-                            <>
-                              <Spinner size="sm" className="mr-2" />
-                              Mengirim tes...
-                            </>
-                          ) : (
-                            <>
-                              <Send className="h-4 w-4 mr-2" />
-                              Tes Koneksi
-                            </>
-                          )}
-                        </Button>
-
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => setDisconnectDialogOpen(true)}
-                          className="min-h-11 px-4 rounded-md border-[#be2523]/40 bg-[#fefbf3] text-[#be2523] hover:bg-[#be2523]/10"
-                        >
-                          <Unlink className="h-4 w-4 mr-2" />
-                          Putuskan
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <form onSubmit={handleConnectTelegram} className="space-y-4">
-                  <p className="text-xs text-[#586e75]">
-                    {telegram?.connected
-                      ? "Ingin mengganti bot atau channel Telegram? Masukkan detail baru di bawah ini."
-                      : "Masukkan token BotFather dan ID channel tujuan agar agen dapat mengirim promosi setelah disetujui."}
-                  </p>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="space-y-2 sm:col-span-2">
-                      <Label htmlFor="tg-token">Token Bot Telegram</Label>
-                      <Input
-                        id="tg-token"
-                        type="password"
-                        autoComplete="new-password"
-                        value={botToken}
-                        onChange={(e) => setBotToken(e.target.value)}
-                        placeholder={
-                          telegram?.connected
-                            ? "Masukkan token baru jika ingin mengganti"
-                            : "Token dari BotFather"
-                        }
-                        className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="tg-channel-id">ID atau Username Channel</Label>
-                      <Input
-                        id="tg-channel-id"
-                        value={channelId}
-                        onChange={(e) => setChannelId(e.target.value)}
-                        placeholder="@namachannel atau -100..."
-                        className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="tg-label">Label Channel (Opsional)</Label>
-                      <Input
-                        id="tg-label"
-                        value={channelLabel}
-                        onChange={(e) => setChannelLabel(e.target.value)}
-                        placeholder="Label channel"
-                        className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                      />
-                    </div>
+            ) : telegram?.connected ? (
+              <div className="rounded-lg border border-[#596b00]/30 bg-[#596b00]/10 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1 text-xs sm:text-sm text-[#073642]">
+                    <p className="font-semibold text-[#596b00] inline-flex items-center gap-1.5">
+                      <CheckCircle2 className="h-4 w-4" />
+                      Channel Telegram Aktif
+                    </p>
+                    <p>
+                      <span className="text-[#586e75]">Channel: </span>
+                      <span className="font-medium">
+                        {telegram.channel_label || "Channel Promosi"}
+                      </span>
+                      {" | "}
+                      <span className="text-[#586e75]">ID: </span>
+                      <span className="font-mono font-medium">
+                        {telegram.channel_id || "-"}
+                      </span>
+                    </p>
+                    <p className="text-xs text-[#586e75]">
+                      Verifikasi terakhir: {formatDateTimeId(telegram.last_verified_at)}.
+                    </p>
                   </div>
 
-                  <div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
                     <Button
-                      type="submit"
-                      disabled={connectingTelegram || !botToken.trim() || !channelId.trim()}
-                      className="min-h-11 px-5 rounded-md bg-[#1b6e68] text-[#fdf6e3] hover:bg-[#1b6e68]/90"
+                      type="button"
+                      variant="outline"
+                      disabled={testingTelegram}
+                      onClick={handleTestTelegram}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5]"
                     >
-                      {connectingTelegram ? (
+                      {testingTelegram ? (
                         <>
-                          <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
-                          Memverifikasi & Menyimpan...
+                          <Spinner size="sm" className="mr-2" />
+                          Mengirim tes...
                         </>
                       ) : (
                         <>
                           <Send className="h-4 w-4 mr-2" />
-                          {telegram?.connected ? "Perbarui Koneksi Telegram" : "Sambungkan Telegram"}
+                          Tes Koneksi
                         </>
                       )}
                     </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setConnectDialogOpen(true)}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5]"
+                    >
+                      Ganti Channel
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setDisconnectDialogOpen(true)}
+                      className="min-h-11 px-4 rounded-md border-[#be2523]/40 bg-[#fefbf3] text-[#be2523] hover:bg-[#be2523]/10"
+                    >
+                      <Unlink className="h-4 w-4 mr-2" />
+                      Putuskan
+                    </Button>
                   </div>
-                </form>
-              </>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3]/70 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-[#073642]">
+                    Belum ada channel Telegram terhubung
+                  </p>
+                  <p className="text-xs text-[#586e75] max-w-xl">
+                    Hubungkan channel Telegram toko agar materi promosi yang sudah Anda setujui bisa langsung diposting otomatis. Prosesnya dipandu langkah demi langkah dan bisa mendeteksi channel secara otomatis.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  onClick={() => setConnectDialogOpen(true)}
+                  className="min-h-11 px-5 rounded-md bg-[#1b6e68] text-[#fdf6e3] hover:bg-[#1b6e68]/90 shrink-0"
+                >
+                  <Send className="h-4 w-4 mr-2" />
+                  Sambungkan Telegram
+                </Button>
+              </div>
             )}
           </section>
+
+          <TelegramConnectDialog
+            open={connectDialogOpen}
+            onOpenChange={setConnectDialogOpen}
+            initialChannelId={telegram?.channel_id}
+            initialChannelLabel={telegram?.channel_label}
+            isUpdating={Boolean(telegram?.connected)}
+            onConnected={loadIntegrations}
+          />
 
           {/* Disconnect Telegram Confirmation Dialog */}
           <Dialog
@@ -1075,69 +1039,215 @@ export function StoreSettingsTab({
           )}
 
           {activeCategory === "agen" && (
-            <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
-              <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
-                <SlidersHorizontal className="h-5 w-5 text-[#596b00]" />
-                <div>
-                  <h2 className="text-base font-semibold text-[#073642]">Preferensi Agen AI</h2>
-                  <p className="text-xs text-[#586e75]">
-                    Atur gaya bahasa dan batas aman agar usulan agen sesuai aturan usaha Anda.
-                  </p>
+            <div className="space-y-6">
+              <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+                <div className="flex items-center gap-2.5 border-b border-[#dcd4be] pb-3">
+                  <SlidersHorizontal className="h-5 w-5 text-[#596b00]" />
+                  <div>
+                    <h2 className="text-base font-semibold text-[#073642]">Preferensi Agen AI</h2>
+                    <p className="text-xs text-[#586e75]">
+                      Atur gaya bahasa dan batas aman agar usulan agen sesuai aturan usaha Anda.
+                    </p>
+                  </div>
                 </div>
-              </div>
 
-              <div className="space-y-2.5">
-                <Label>Gaya Bahasa Promosi</Label>
-                <RadioGroup
-                  name="settings-promo-tone"
-                  value={form.promo_tone}
-                  onValueChange={(v) =>
-                    setForm((p) => ({
-                      ...p,
-                      promo_tone: v as "santai" | "profesional" | "promo_hemat",
-                    }))
-                  }
-                  options={[
-                    { value: "santai", label: "Santai dan Akrab" },
-                    { value: "profesional", label: "Profesional dan Informatif" },
-                    { value: "promo_hemat", label: "Fokus Diskon dan Hemat" },
-                  ]}
-                />
-              </div>
-
-              <div className="grid gap-5 sm:grid-cols-2 pt-2">
-                <div className="space-y-2">
-                  <Label htmlFor="set-max-discount">Batas Maksimal Diskon (%)</Label>
-                  <Input
-                    id="set-max-discount"
-                    type="number"
-                    min={0}
-                    max={90}
-                    value={form.max_discount_pct}
-                    onChange={(e) => setForm((p) => ({ ...p, max_discount_pct: e.target.value }))}
-                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                <div className="space-y-2.5">
+                  <Label>Gaya Bahasa Promosi</Label>
+                  <RadioGroup
+                    name="settings-promo-tone"
+                    value={form.promo_tone}
+                    onValueChange={(v) =>
+                      setForm((p) => ({
+                        ...p,
+                        promo_tone: v as "santai" | "profesional" | "promo_hemat",
+                      }))
+                    }
+                    options={[
+                      { value: "santai", label: "Santai dan Akrab" },
+                      { value: "profesional", label: "Profesional dan Informatif" },
+                      { value: "promo_hemat", label: "Fokus Diskon dan Hemat" },
+                    ]}
                   />
+                </div>
+
+                <div className="grid gap-5 sm:grid-cols-2 pt-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="set-max-discount">Batas Maksimal Diskon (%)</Label>
+                    <Input
+                      id="set-max-discount"
+                      type="number"
+                      min={0}
+                      max={90}
+                      value={form.max_discount_pct}
+                      onChange={(e) => setForm((p) => ({ ...p, max_discount_pct: e.target.value }))}
+                      className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                    />
+                    <p className="text-xs text-[#586e75]">
+                      Agen tidak akan mengusulkan potongan harga melebihi batas ini.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="set-min-stock">Stok Minimum Default (pcs)</Label>
+                    <Input
+                      id="set-min-stock"
+                      type="number"
+                      min={0}
+                      value={form.default_min_stock}
+                      onChange={(e) => setForm((p) => ({ ...p, default_min_stock: e.target.value }))}
+                      className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                    />
+                    <p className="text-xs text-[#586e75]">
+                      Dipakai sebagai acuan awal peringatan stok menipis untuk produk baru.
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
+                <div className="border-b border-[#dcd4be] pb-3">
+                  <h3 className="text-base font-semibold text-[#073642]">
+                    Panduan Layanan & Tanya Jawab Pembeli
+                  </h3>
                   <p className="text-xs text-[#586e75]">
-                    Agen tidak akan mengusulkan potongan harga melebihi batas ini.
+                    Dipakai agen untuk menjawab pertanyaan pembeli di toko serta melengkapi materi promosi.
                   </p>
                 </div>
 
-                <div className="space-y-2">
-                  <Label htmlFor="set-min-stock">Stok Minimum Default (pcs)</Label>
-                  <Input
-                    id="set-min-stock"
-                    type="number"
-                    min={0}
-                    value={form.default_min_stock}
-                    onChange={(e) => setForm((p) => ({ ...p, default_min_stock: e.target.value }))}
-                    className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
-                  />
-                  <p className="text-xs text-[#586e75]">
-                    Dipakai sebagai acuan awal peringatan stok menipis untuk produk baru.
-                  </p>
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label>Metode Pembayaran Diterima</Label>
+                    <div className="rounded-md border border-[#dcd4be] bg-[#fdf6e3]/60 px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                      {PAYMENT_METHOD_OPTIONS.map((method) => {
+                        const checked = form.ai_payment_methods.includes(method);
+                        return (
+                          <Checkbox
+                            key={method}
+                            id={`ai-pay-${method}`}
+                            checked={checked}
+                            onCheckedChange={(next) =>
+                              setForm((p) => ({
+                                ...p,
+                                ai_payment_methods: next
+                                  ? [...p.ai_payment_methods, method]
+                                  : p.ai_payment_methods.filter((item) => item !== method),
+                              }))
+                            }
+                            label={method}
+                            className="flex w-full items-center"
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label>Layanan Pengiriman / Pengambilan</Label>
+                    <div className="rounded-md border border-[#dcd4be] bg-[#fdf6e3]/60 px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                      {DELIVERY_OPTIONS.map((option) => {
+                        const checked = form.ai_delivery_options.includes(option);
+                        return (
+                          <Checkbox
+                            key={option}
+                            id={`ai-del-${option}`}
+                            checked={checked}
+                            onCheckedChange={(next) =>
+                              setForm((p) => ({
+                                ...p,
+                                ai_delivery_options: next
+                                  ? [...p.ai_delivery_options, option]
+                                  : p.ai_delivery_options.filter((item) => item !== option),
+                              }))
+                            }
+                            label={option}
+                            className="flex w-full items-center"
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </section>
+
+                <div className="grid gap-5 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label>Jika Produk yang Ditanya Pembeli Habis</Label>
+                    <Select
+                      value={form.ai_oos_behavior}
+                      onValueChange={(v) =>
+                        setForm((p) => ({
+                          ...p,
+                          ai_oos_behavior:
+                            (v as "suggest_alternative" | "allow_preorder" | "notify_only") ||
+                            "suggest_alternative",
+                        }))
+                      }
+                    >
+                      <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
+                        <SelectValue>
+                          {OOS_BEHAVIOR_OPTIONS.find((opt) => opt.value === form.ai_oos_behavior)
+                            ?.label ?? form.ai_oos_behavior}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
+                        {OOS_BEHAVIOR_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="set-ai-return">Kebijakan Penukaran / Garansi</Label>
+                    <Input
+                      id="set-ai-return"
+                      maxLength={200}
+                      value={form.ai_return_policy}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          ai_return_policy: e.target.value.slice(0, 200),
+                        }))
+                      }
+                      placeholder="Kebijakan penukaran atau garansi"
+                      className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="set-ai-notes">Instruksi & Catatan Khusus untuk Agen</Label>
+                  <div className="relative">
+                    <Textarea
+                      id="set-ai-notes"
+                      rows={3}
+                      maxLength={500}
+                      value={form.ai_extra_notes}
+                      onChange={(e) =>
+                        setForm((p) => ({
+                          ...p,
+                          ai_extra_notes: e.target.value.slice(0, 500),
+                        }))
+                      }
+                      placeholder="Info halal, minimal pesan, pantangan promo, atau catatan penting lain"
+                      className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 pb-7 resize-none"
+                    />
+                    <span
+                      className={`pointer-events-none absolute bottom-2 right-3 text-[11px] tabular-nums ${
+                        form.ai_extra_notes.length >= 500
+                          ? "font-medium text-[#be2523]"
+                          : form.ai_extra_notes.length >= 450
+                            ? "font-medium text-[#856400]"
+                            : "text-[#586e75]"
+                      }`}
+                    >
+                      {form.ai_extra_notes.length}/500
+                    </span>
+                  </div>
+                </div>
+              </section>
+            </div>
           )}
 
           {activeCategory === "notifikasi" && (

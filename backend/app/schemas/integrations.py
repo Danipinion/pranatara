@@ -37,6 +37,31 @@ class TelegramConnectRequest(BaseModel):
         return cleaned or None
 
 
+class TelegramDetectChannelRequest(BaseModel):
+    bot_token: str = Field(..., min_length=10, max_length=255)
+
+    @field_validator("bot_token")
+    @classmethod
+    def strip_token(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Token bot wajib diisi.")
+        return cleaned
+
+
+class TelegramDetectedChannel(BaseModel):
+    id: str
+    title: str
+    username: str | None = None
+    type: str
+
+
+class TelegramDetectChannelResponse(BaseModel):
+    bot_username: str | None = None
+    bot_name: str | None = None
+    channels: list[TelegramDetectedChannel] = Field(default_factory=list)
+
+
 class TelegramTestResponse(BaseModel):
     sent: bool
     message_id: int | None = None

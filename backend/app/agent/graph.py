@@ -616,19 +616,34 @@ def _build_deterministic_plan(
                 round(((original_price - promo_price) / original_price) * 100) if original_price > 0 else 0
             )
             tone = (store.get("promo_tone") or "santai").lower()
-            if tone == "formal":
+            payment_methods = store.get("ai_payment_methods") or []
+            delivery_options = store.get("ai_delivery_options") or []
+            service_hints: list[str] = []
+            if isinstance(payment_methods, list) and payment_methods:
+                service_hints.append(f"Pembayaran: {', '.join(payment_methods[:3])}")
+            if isinstance(delivery_options, list) and delivery_options:
+                service_hints.append(f"Layanan: {', '.join(delivery_options[:2])}")
+            service_line = f"\n{' | '.join(service_hints)}." if service_hints else ""
+
+            if tone in ("profesional", "formal"):
                 caption = (
                     f"Penawaran Khusus dari {store.get('name', 'Toko Kami')}.\n"
                     f"Dapatkan {target['name']} dengan harga spesial Rp{promo_price:,} "
                     f"(harga normal Rp{original_price:,}, hemat {actual_discount_pct}%).\n"
-                    f"Stok tersedia saat ini: {target['stock']} unit."
+                    f"Stok tersedia saat ini: {target['stock']} unit.{service_line}"
+                )
+            elif tone == "promo_hemat":
+                caption = (
+                    f"HEMAT {actual_discount_pct}% di {store.get('name', 'Toko Kami')}!\n"
+                    f"{target['name']} turun harga dari Rp{original_price:,} jadi Rp{promo_price:,} saja.\n"
+                    f"Segera pesan sebelum kehabisan ({target['stock']} unit tersedia).{service_line}"
                 )
             else:
                 caption = (
                     f"Promo Spesial di {store.get('name', 'Toko Kami')}!\n"
                     f"{target['name']} lagi diskon {actual_discount_pct}% dari Rp{original_price:,} "
                     f"jadi cuma Rp{promo_price:,}!\n"
-                    f"Yuk langsung pesan selagi stok masih aman ({target['stock']} unit)."
+                    f"Yuk langsung pesan selagi stok masih aman ({target['stock']} unit).{service_line}"
                 )
             if rejection_reason and any(k in rejection_reason.lower() for k in ["singkat", "pendek"]):
                 caption = (
@@ -1079,7 +1094,8 @@ def planner_node(state: AgentState) -> dict[str, Any]:
             "Pilih SATU `action_type` dari: `restock_po`, `promo_post`, `publish_store`, `po_draft`, `sales_insight`.\n"
             f"Aturan wajib:\n"
             f"- Untuk `promo_post`: pilih produk lambat laku dengan stok aman (stock > min_stock), "
-            f"pastikan diskon <= {max_disc}% dan 0 <= promo_price <= price. Dukung channel `telegram`, `whatsapp_draft`, atau `instagram_draft`.\n"
+            f"pastikan diskon <= {max_disc}% dan 0 <= promo_price <= price. Dukung channel `telegram`, `whatsapp_draft`, atau `instagram_draft`. "
+            "Ikuti `promo_tone`, `ai_payment_methods`, `ai_delivery_options`, dan `ai_extra_notes` toko.\n"
             "- Untuk `sales_insight`: SELALU sebut angka transaksi sebagai 'omzet kotor' (JANGAN PERNAH menyebut laba atau profit). "
             "Jika `sales_history_30d.orders_count == 0`, WAJIB menyatakan 'Belum ada transaksi tercatat' dan JANGAN mengarang tren penjualan.\n"
             "- Untuk `restock_po` dan `po_draft`: JANGAN pernah mengirim PO otomatis (sent_to_supplier harus false).\n"

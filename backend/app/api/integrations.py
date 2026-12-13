@@ -16,10 +16,14 @@ from app.models.models import AuditEvent, IntegrationConnection, Store, User
 from app.schemas.integrations import (
     IntegrationsOverviewResponse,
     TelegramConnectRequest,
+    TelegramDetectChannelRequest,
+    TelegramDetectChannelResponse,
+    TelegramDetectedChannel,
     TelegramDisconnectResponse,
     TelegramIntegrationStatus,
     TelegramTestResponse,
 )
+from app.services.telegram import is_valid_telegram_env_config
 
 router = APIRouter(prefix="/api/v1/integrations", tags=["Integrations"])
 
@@ -190,11 +194,11 @@ def _build_telegram_status(store: Store, db: Session) -> TelegramIntegrationStat
             source="store",
         )
 
-    if settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHANNEL_ID:
+    if is_valid_telegram_env_config():
         return TelegramIntegrationStatus(
             connected=True,
             channel_label="Kanal Bawaan Sistem",
-            channel_id=settings.TELEGRAM_CHANNEL_ID,
+            channel_id=settings.TELEGRAM_CHANNEL_ID.strip(),
             last_verified_at=None,
             source="env",
         )
@@ -215,6 +219,84 @@ def get_integrations_overview(
 ):
     store = _get_merchant_store(user, db)
     return IntegrationsOverviewResponse(telegram=_build_telegram_status(store, db))
+
+
+@router.post("/telegram/detect-channel", response_model=TelegramDetectChannelResponse)
+def detect_telegram_channels(
+    payload: TelegramDetectChannelRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    _get_merchant_store(user, db)
+    base_url = f"https://api.telegram.org/bot{payload.bot_token}"
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            me_resp = client.get(f"{base_url}/getMe")
+            if me_resp.status_code >= 400 or not me_resp.json().get("ok"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Token bot Telegram tidak valid. Periksa kembali token dari BotFather.",
+                )
+            me_result = me_resp.json().get("result", {})
+            bot_username = me_result.get("username")
+            bot_name = me_result.get("first_name")
+
+            updates_resp = client.get(f"{base_url}/getUpdates", params={"limit": 50})
+            if updates_resp.status_code >= 400 or not updates_resp.json().get("ok"):
+                return TelegramDetectChannelResponse(
+                    bot_username=bot_username,
+                    bot_name=bot_name,
+                    channels=[],
+                )
+            updates = updates_resp.json().get("result", [])
+    except HTTPException:
+        raise
+    except httpx.TimeoutException as exc:
+        raise HTTPException(
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            detail="Koneksi ke server Telegram kehabisan waktu. Silakan coba lagi.",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Tidak dapat menghubungi server Telegram saat ini. Periksa koneksi jaringan.",
+        ) from exc
+
+    seen_ids: set[str] = set()
+    channels: list[TelegramDetectedChannel] = []
+    for upd in reversed(updates):
+        if not isinstance(upd, dict):
+            continue
+        for key in ("my_chat_member", "channel_post", "edited_channel_post", "message", "edited_message"):
+            entry = upd.get(key)
+            if not isinstance(entry, dict):
+                continue
+            chat = entry.get("chat")
+            if not isinstance(chat, dict):
+                continue
+            chat_type = str(chat.get("type") or "")
+            if chat_type not in {"channel", "supergroup", "group"}:
+                continue
+            chat_id = str(chat.get("id") or "").strip()
+            if not chat_id or chat_id in seen_ids:
+                continue
+            seen_ids.add(chat_id)
+            username = chat.get("username")
+            title = str(chat.get("title") or (f"@{username}" if username else chat_id))
+            channels.append(
+                TelegramDetectedChannel(
+                    id=chat_id,
+                    title=title,
+                    username=username,
+                    type=chat_type,
+                )
+            )
+
+    return TelegramDetectChannelResponse(
+        bot_username=bot_username,
+        bot_name=bot_name,
+        channels=channels,
+    )
 
 
 @router.post("/telegram/connect", response_model=TelegramIntegrationStatus)
@@ -303,9 +385,9 @@ def test_telegram_connection(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Kredensial Telegram tersimpan tidak dapat dibaca. Silakan hubungkan ulang.",
             ) from exc
-    elif settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHANNEL_ID:
-        bot_token = settings.TELEGRAM_BOT_TOKEN
-        channel_id = settings.TELEGRAM_CHANNEL_ID
+    elif is_valid_telegram_env_config():
+        bot_token = settings.TELEGRAM_BOT_TOKEN.strip()
+        channel_id = settings.TELEGRAM_CHANNEL_ID.strip()
 
     if not bot_token or not channel_id:
         raise HTTPException(
