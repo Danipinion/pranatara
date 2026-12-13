@@ -77,6 +77,7 @@ class UserResponse(BaseModel):
     username: str
     role: str
     phone_number: str | None
+    avatar_url: str | None = None
     has_store: bool
     is_verified: bool = True
     created_at: datetime
