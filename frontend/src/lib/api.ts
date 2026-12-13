@@ -39,6 +39,65 @@ export interface UserProfile {
   created_at: string;
 }
 
+export interface StoreProfile {
+  id: number;
+  user_id: number;
+  name: string;
+  slug: string;
+  sector: string;
+  description: string | null;
+  address: string | null;
+  city: string | null;
+  province: string | null;
+  scale: string;
+  target_audience: string | null;
+  promo_tone: string;
+  whatsapp_number: string | null;
+  theme_config: Record<string, unknown>;
+  is_published: boolean;
+  created_at: string;
+}
+
+export interface ProductItem {
+  id: number;
+  store_id: number;
+  name: string;
+  description: string | null;
+  price: number;
+  promo_price: number | null;
+  stock: number;
+  min_stock: number;
+  sales_count: number;
+  image_url: string | null;
+  created_at: string;
+}
+
+export interface AgentApprovalItem {
+  id: number;
+  store_id: number;
+  thread_id: string;
+  action_type: string;
+  payload: {
+    action_type?: string;
+    summary?: string;
+    reasoning?: string;
+    payload?: Record<string, unknown>;
+  };
+  status: "pending" | "approved" | "rejected";
+  rejection_reason: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SessionItem {
+  id: number;
+  device_info: string;
+  ip_address: string;
+  login_at: string;
+  last_active_at: string;
+  is_current: boolean;
+}
+
 export function saveTokens(tokens: Pick<TokenResponse, "access_token" | "refresh_token">) {
   if (typeof window === "undefined") return;
   localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);
