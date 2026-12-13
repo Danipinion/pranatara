@@ -4,6 +4,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, RotateCcw, Save, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { SecuritySettingsSection } from "@/components/settings/SecuritySettingsSection";
+import {
+  SettingsSidebarLayout,
+  type SettingsCategoryItem,
+} from "@/components/settings/SettingsSidebarLayout";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { apiFetch, type UserProfile } from "@/lib/api";
-import { cn } from "@/lib/utils";
 
 export type ProfileCategory = "profil" | "keamanan";
 
@@ -28,12 +31,7 @@ interface ProfileFormState {
   phone_number: string;
 }
 
-const PROFILE_CATEGORIES: Array<{
-  id: ProfileCategory;
-  label: string;
-  description: string;
-  Icon: typeof UserIcon;
-}> = [
+const PROFILE_CATEGORIES: SettingsCategoryItem<ProfileCategory>[] = [
   {
     id: "profil",
     label: "Profil Pengguna",
@@ -195,54 +193,15 @@ export function UserProfileTab({
   const isVerified = user.is_verified !== false;
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 items-start w-full">
-      {/* Category Sidebar */}
-      <aside
-        aria-label="Kategori Pengaturan Akun"
-        className="w-full lg:w-64 shrink-0 lg:sticky lg:top-6"
-      >
-        <nav className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-2 grid grid-cols-2 lg:grid-cols-1 gap-1.5">
-          {PROFILE_CATEGORIES.map(({ id, label, description, Icon }) => {
-            const active = activeCategory === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onCategoryChange(id)}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "min-h-11 w-full flex items-center gap-3 px-3.5 py-2.5 rounded-md text-left transition-colors",
-                  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]",
-                  active
-                    ? "bg-[#eee8d5] text-[#073642] border border-[#dcd4be]"
-                    : "text-[#586e75] border border-transparent hover:bg-[#eee8d5]/60 hover:text-[#073642]"
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "h-4 w-4 shrink-0",
-                    active ? "text-[#b54012]" : "text-[#586e75]"
-                  )}
-                />
-                <div className="min-w-0">
-                  <p className={cn("text-sm truncate", active ? "font-semibold" : "font-medium")}>
-                    {label}
-                  </p>
-                  <p className="hidden lg:block text-xs text-[#586e75] truncate">
-                    {description}
-                  </p>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-
-      {/* Main Content */}
-      <div className="flex-1 min-w-0 w-full space-y-6">
-        {activeCategory === "keamanan" ? (
-          <SecuritySettingsSection />
-        ) : (
+    <SettingsSidebarLayout
+      ariaLabel="Kategori Pengaturan Akun"
+      items={PROFILE_CATEGORIES}
+      activeId={activeCategory}
+      onChange={onCategoryChange}
+    >
+      {activeCategory === "keamanan" ? (
+        <SecuritySettingsSection />
+      ) : (
           <>
             {/* Ringkasan Akun */}
             <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6">
@@ -448,8 +407,7 @@ export function UserProfileTab({
               </div>
             </form>
           </>
-        )}
-      </div>
-    </div>
+      )}
+    </SettingsSidebarLayout>
   );
 }
