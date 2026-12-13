@@ -24,9 +24,9 @@ interface ApprovalCardProps {
 }
 
 const STATUS_STYLE: Record<ApprovalCardProps["status"], string> = {
-  pending: "bg-amber-100 text-amber-800 border-amber-200",
-  approved: "bg-emerald-100 text-emerald-800 border-emerald-200",
-  rejected: "bg-rose-100 text-rose-800 border-rose-200",
+  pending: "bg-[#b58900]/15 text-[#b58900] border-[#b58900]/30",
+  approved: "bg-[#859900]/15 text-[#859900] border-[#859900]/30",
+  rejected: "bg-[#dc322f]/15 text-[#dc322f] border-[#dc322f]/30",
 };
 
 export function ApprovalCard({
