@@ -592,3 +592,102 @@ export async function apiFetch<T>(
 
   return res.json() as Promise<T>;
 }
+
+export interface PublicProductVariant {
+  id: number;
+  name: string;
+  sku: string | null;
+  price_delta: number;
+  stock: number;
+}
+
+export interface PublicProductItem {
+  id: number;
+  name: string;
+  category: string | null;
+  sku: string | null;
+  description: string | null;
+  price: number;
+  promo_price: number | null;
+  stock: number;
+  sales_count: number;
+  image_url: string | null;
+  variants: PublicProductVariant[];
+  created_at: string;
+}
+
+export interface PublicStoreProfile {
+  id: number;
+  name: string;
+  slug: string;
+  sector: string;
+  description: string | null;
+  address: string | null;
+  city: string | null;
+  province: string | null;
+  promo_tone: string;
+  whatsapp_number: string | null;
+  logo_url: string | null;
+  operating_hours: string | null;
+  operating_schedule: OperatingScheduleMap;
+  ai_payment_methods: string[];
+  ai_delivery_options: string[];
+  ai_oos_behavior: "suggest_alternative" | "allow_preorder" | "notify_only" | string;
+  ai_return_policy: string | null;
+  ai_extra_notes: string | null;
+  theme_config: Record<string, unknown>;
+  last_published_at: string | null;
+}
+
+export interface PublicStorefrontData {
+  store: PublicStoreProfile;
+  products: PublicProductItem[];
+  categories: string[];
+}
+
+export interface PublicOrderItemPayload {
+  product_id: number;
+  variant_id?: number | null;
+  quantity: number;
+}
+
+export interface PublicOrderCreatePayload {
+  customer_name: string;
+  customer_phone?: string | null;
+  payment_method?: string | null;
+  delivery_option?: string | null;
+  delivery_address?: string | null;
+  note?: string | null;
+  items: PublicOrderItemPayload[];
+}
+
+export interface PublicOrderItemSummary {
+  product_id: number | null;
+  variant_id: number | null;
+  product_name: string;
+  variant_name: string | null;
+  unit_price: number;
+  quantity: number;
+  subtotal: number;
+}
+
+export interface PublicOrderCreateResult {
+  order_id: number;
+  order_number: string;
+  status: string;
+  gross_total: number;
+  items: PublicOrderItemSummary[];
+  whatsapp_url: string | null;
+  created_at: string;
+}
+
+export interface PublicStoreChatMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface PublicStoreChatResult {
+  reply: string;
+  suggested_product_ids: number[];
+  source: "ai" | "store_data";
+}

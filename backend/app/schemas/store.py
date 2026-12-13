@@ -166,3 +166,127 @@ class PublishProposalResponse(BaseModel):
     proposal_hash: str
     expires_at: datetime
     payload: dict[str, Any]
+
+
+class PublicProductVariantResponse(BaseModel):
+    id: int
+    name: str
+    sku: str | None = None
+    price_delta: int = 0
+    stock: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class PublicProductResponse(BaseModel):
+    id: int
+    name: str
+    category: str | None = None
+    sku: str | None = None
+    description: str | None = None
+    price: int
+    promo_price: int | None = None
+    stock: int
+    sales_count: int = 0
+    image_url: str | None = None
+    variants: list[PublicProductVariantResponse] = Field(default_factory=list)
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class PublicStoreProfileResponse(BaseModel):
+    id: int
+    name: str
+    slug: str
+    sector: str
+    description: str | None = None
+    address: str | None = None
+    city: str | None = None
+    province: str | None = None
+    promo_tone: str = "santai"
+    whatsapp_number: str | None = None
+    logo_url: str | None = None
+    operating_hours: str | None = None
+    operating_schedule: dict[str, Any] = Field(default_factory=dict)
+    ai_payment_methods: list[str] = Field(default_factory=list)
+    ai_delivery_options: list[str] = Field(default_factory=list)
+    ai_oos_behavior: str = "suggest_alternative"
+    ai_return_policy: str | None = None
+    ai_extra_notes: str | None = None
+    theme_config: dict[str, Any] = Field(default_factory=dict)
+    last_published_at: datetime | None = None
+
+    @field_validator("ai_payment_methods", "ai_delivery_options", mode="before")
+    @classmethod
+    def normalize_public_string_list(cls, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(v).strip() for v in value if isinstance(v, str) and v.strip()]
+
+    @field_validator("ai_oos_behavior", mode="before")
+    @classmethod
+    def normalize_public_oos_behavior(cls, value: Any) -> str:
+        if value in ("suggest_alternative", "allow_preorder", "notify_only"):
+            return value
+        return "suggest_alternative"
+
+    model_config = {"from_attributes": True}
+
+
+class PublicStorefrontResponse(BaseModel):
+    store: PublicStoreProfileResponse
+    products: list[PublicProductResponse] = Field(default_factory=list)
+    categories: list[str] = Field(default_factory=list)
+
+
+class PublicOrderItemInput(BaseModel):
+    product_id: int
+    variant_id: int | None = None
+    quantity: int = Field(..., ge=1, le=999)
+
+
+class PublicOrderCreateRequest(BaseModel):
+    customer_name: str = Field(..., min_length=2, max_length=150)
+    customer_phone: str | None = Field(default=None, max_length=30)
+    payment_method: str | None = Field(default=None, max_length=80)
+    delivery_option: str | None = Field(default=None, max_length=80)
+    delivery_address: str | None = Field(default=None, max_length=500)
+    note: str | None = Field(default=None, max_length=500)
+    items: list[PublicOrderItemInput] = Field(..., min_length=1, max_length=50)
+
+
+class PublicOrderItemSummary(BaseModel):
+    product_id: int | None = None
+    variant_id: int | None = None
+    product_name: str
+    variant_name: str | None = None
+    unit_price: int
+    quantity: int
+    subtotal: int
+
+
+class PublicOrderCreateResponse(BaseModel):
+    order_id: int
+    order_number: str
+    status: str
+    gross_total: int
+    items: list[PublicOrderItemSummary]
+    whatsapp_url: str | None = None
+    created_at: datetime
+
+
+class PublicStoreChatMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=1000)
+
+
+class PublicStoreChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=600)
+    history: list[PublicStoreChatMessage] = Field(default_factory=list, max_length=8)
+
+
+class PublicStoreChatResponse(BaseModel):
+    reply: str
+    suggested_product_ids: list[int] = Field(default_factory=list)
+    source: Literal["ai", "store_data"] = "store_data"

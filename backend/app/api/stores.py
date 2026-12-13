@@ -6,15 +6,21 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import (
     AgentApproval,
     AuditEvent,
+    Order,
+    OrderItem,
     Product,
+    ProductVariant,
+    StockMovement,
     Store,
     StorefrontVersion,
     User,
@@ -22,6 +28,15 @@ from app.models.models import (
 )
 from app.schemas.store import (
     OnboardingRequest,
+    PublicOrderCreateRequest,
+    PublicOrderCreateResponse,
+    PublicOrderItemSummary,
+    PublicProductResponse,
+    PublicProductVariantResponse,
+    PublicStoreChatRequest,
+    PublicStoreChatResponse,
+    PublicStorefrontResponse,
+    PublicStoreProfileResponse,
     PublishProposalResponse,
     SlugCheckResponse,
     StorefrontDraftUpdateRequest,
@@ -35,6 +50,7 @@ from app.services.storage import (
     upload_store_logo,
     validate_image_upload,
 )
+from app.services.storefront_assistant import answer_buyer_question
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/stores", tags=["Stores & Onboarding"])
@@ -662,12 +678,335 @@ def rollback_storefront_version(
     return _build_storefront_state(store, db)
 
 
-@router.get("/public/{slug}", response_model=StoreResponse)
-def get_public_store(slug: str, db: Session = Depends(get_db)):
-    store = db.query(Store).filter(Store.slug == slug, Store.is_published.is_(True)).first()
+def _normalize_whatsapp_digits(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    digits = re.sub(r"\D+", "", raw)
+    if not digits:
+        return None
+    if digits.startswith("0"):
+        digits = "62" + digits[1:]
+    elif not digits.startswith("62") and len(digits) >= 9:
+        digits = "62" + digits
+    return digits
+
+
+def _get_published_store_or_404(slug: str, db: Session) -> Store:
+    normalized = slug.strip().lower()
+    store = db.query(Store).filter(Store.slug == normalized, Store.is_published.is_(True)).first()
     if not store:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Toko tidak ditemukan atau belum dipublikasikan.",
         )
     return store
+
+
+def _load_public_products(store_id: int, db: Session) -> list[Product]:
+    return (
+        db.query(Product)
+        .options(selectinload(Product.variants))
+        .filter(Product.store_id == store_id, Product.is_active.is_(True))
+        .order_by(Product.sales_count.desc(), Product.created_at.desc(), Product.id.desc())
+        .all()
+    )
+
+
+def _serialize_public_product(product: Product) -> PublicProductResponse:
+    active_variants = [
+        PublicProductVariantResponse.model_validate(v)
+        for v in (product.variants or [])
+        if v.is_active
+    ]
+    return PublicProductResponse(
+        id=product.id,
+        name=product.name,
+        category=product.category,
+        sku=product.sku,
+        description=product.description,
+        price=product.price,
+        promo_price=product.promo_price,
+        stock=product.stock,
+        sales_count=product.sales_count,
+        image_url=product.image_url,
+        variants=active_variants,
+        created_at=product.created_at,
+    )
+
+
+@router.get("/public/{slug}", response_model=PublicStorefrontResponse)
+def get_public_store(slug: str, db: Session = Depends(get_db)):
+    store = _get_published_store_or_404(slug, db)
+    products = _load_public_products(store.id, db)
+    serialized_products = [_serialize_public_product(p) for p in products]
+    categories = sorted(
+        {
+            p.category.strip()
+            for p in products
+            if p.category and p.category.strip()
+        }
+    )
+    return PublicStorefrontResponse(
+        store=PublicStoreProfileResponse.model_validate(store),
+        products=serialized_products,
+        categories=categories,
+    )
+
+
+@router.post(
+    "/public/{slug}/orders",
+    response_model=PublicOrderCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_public_store_order(
+    slug: str,
+    payload: PublicOrderCreateRequest,
+    db: Session = Depends(get_db),
+):
+    store = _get_published_store_or_404(slug, db)
+    allow_preorder = (store.ai_oos_behavior or "suggest_alternative") == "allow_preorder"
+
+    products_cache: dict[int, Product] = {}
+    variants_cache: dict[int, ProductVariant] = {}
+    requested_product_qty: dict[int, int] = {}
+    requested_variant_qty: dict[int, int] = {}
+    prepared_items: list[dict[str, Any]] = []
+    gross_total = 0
+
+    for item_in in payload.items:
+        product = products_cache.get(item_in.product_id)
+        if product is None:
+            product = (
+                db.query(Product)
+                .filter(
+                    Product.id == item_in.product_id,
+                    Product.store_id == store.id,
+                    Product.is_active.is_(True),
+                )
+                .first()
+            )
+            if not product:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Salah satu produk yang dipilih sudah tidak tersedia di toko ini.",
+                )
+            products_cache[product.id] = product
+
+        base_price = (
+            product.promo_price
+            if product.promo_price is not None and product.promo_price < product.price
+            else product.price
+        )
+        variant: ProductVariant | None = None
+        if item_in.variant_id is not None:
+            variant = variants_cache.get(item_in.variant_id)
+            if variant is None:
+                variant = (
+                    db.query(ProductVariant)
+                    .filter(
+                        ProductVariant.id == item_in.variant_id,
+                        ProductVariant.product_id == product.id,
+                        ProductVariant.store_id == store.id,
+                        ProductVariant.is_active.is_(True),
+                    )
+                    .first()
+                )
+                if not variant:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Varian untuk produk '{product.name}' tidak ditemukan.",
+                    )
+                variants_cache[variant.id] = variant
+
+            next_v_qty = requested_variant_qty.get(variant.id, 0) + item_in.quantity
+            if variant.stock < next_v_qty and not allow_preorder:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Stok varian '{variant.name}' pada '{product.name}' tidak mencukupi (tersisa {variant.stock}).",
+                )
+            requested_variant_qty[variant.id] = next_v_qty
+            unit_price = max(0, base_price + (variant.price_delta or 0))
+        else:
+            next_p_qty = requested_product_qty.get(product.id, 0) + item_in.quantity
+            if product.stock < next_p_qty and not allow_preorder:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Stok '{product.name}' tidak mencukupi (tersisa {product.stock}).",
+                )
+            requested_product_qty[product.id] = next_p_qty
+            unit_price = max(0, base_price)
+
+        subtotal = unit_price * item_in.quantity
+        gross_total += subtotal
+        prepared_items.append(
+            {
+                "product": product,
+                "variant": variant,
+                "unit_price": unit_price,
+                "quantity": item_in.quantity,
+                "subtotal": subtotal,
+            }
+        )
+
+    now_wib = _utc_now().astimezone(timezone(timedelta(hours=7)))
+    order_number = f"ORD-{now_wib.strftime('%Y%m%d')}-{store.id}-{uuid.uuid4().hex[:6].upper()}"
+
+    note_parts: list[str] = []
+    if payload.customer_phone and payload.customer_phone.strip():
+        note_parts.append(f"WA Pembeli: {payload.customer_phone.strip()}")
+    if payload.payment_method and payload.payment_method.strip():
+        note_parts.append(f"Pembayaran: {payload.payment_method.strip()}")
+    if payload.delivery_option and payload.delivery_option.strip():
+        note_parts.append(f"Layanan: {payload.delivery_option.strip()}")
+    if payload.delivery_address and payload.delivery_address.strip():
+        note_parts.append(f"Alamat: {payload.delivery_address.strip()}")
+    if payload.note and payload.note.strip():
+        note_parts.append(f"Catatan: {payload.note.strip()}")
+    combined_note = " | ".join(note_parts) if note_parts else None
+
+    order = Order(
+        store_id=store.id,
+        order_number=order_number,
+        channel="online",
+        status="pending",
+        customer_name=payload.customer_name.strip(),
+        note=combined_note,
+        gross_total=gross_total,
+        created_by_user_id=None,
+    )
+    db.add(order)
+    db.flush()
+
+    summary_items: list[PublicOrderItemSummary] = []
+    for entry in prepared_items:
+        product = entry["product"]
+        variant = entry["variant"]
+        qty = entry["quantity"]
+        unit_price = entry["unit_price"]
+        subtotal = entry["subtotal"]
+
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                product_id=product.id,
+                variant_id=variant.id if variant else None,
+                product_name_snapshot=product.name,
+                variant_name_snapshot=variant.name if variant else None,
+                unit_price_snapshot=unit_price,
+                quantity=qty,
+                subtotal=subtotal,
+            )
+        )
+
+        # Deduct stock when available (preorder allows 0-stock items to stay at 0)
+        stock_before = int(product.stock or 0)
+        deduct_product = min(stock_before, qty)
+        if deduct_product > 0:
+            product.stock = stock_before - deduct_product
+            db.add(
+                StockMovement(
+                    store_id=store.id,
+                    product_id=product.id,
+                    actor_user_id=None,
+                    delta=-deduct_product,
+                    stock_before=stock_before,
+                    stock_after=product.stock,
+                    reason_type="online_sale",
+                    note=f"Pesanan toko web {order_number}",
+                )
+            )
+        if variant is not None:
+            v_before = int(variant.stock or 0)
+            variant.stock = max(0, v_before - qty)
+        product.sales_count = int(product.sales_count or 0) + qty
+
+        summary_items.append(
+            PublicOrderItemSummary(
+                product_id=product.id,
+                variant_id=variant.id if variant else None,
+                product_name=product.name,
+                variant_name=variant.name if variant else None,
+                unit_price=unit_price,
+                quantity=qty,
+                subtotal=subtotal,
+            )
+        )
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=None,
+        event_type="online_order_created",
+        entity_type="order",
+        entity_id=str(order.id),
+        summary=f"Pesanan toko web {order_number} dari {order.customer_name} (Rp{gross_total:,})",
+        metadata={
+            "order_id": order.id,
+            "order_number": order_number,
+            "channel": "online",
+            "gross_total": gross_total,
+            "items_count": len(summary_items),
+        },
+    )
+    db.commit()
+    db.refresh(order)
+
+    wa_digits = _normalize_whatsapp_digits(store.whatsapp_number)
+    whatsapp_url: str | None = None
+    if wa_digits:
+        item_lines = "\n".join(
+            f"- {it.product_name}"
+            + (f" ({it.variant_name})" if it.variant_name else "")
+            + f" x{it.quantity} = Rp{it.subtotal:,}".replace(",", ".")
+            for it in summary_items
+        )
+        total_formatted = f"Rp{gross_total:,}".replace(",", ".")
+        wa_lines = [
+            f"Halo {store.name}, saya baru membuat pesanan di toko web:",
+            f"Nomor Pesanan: {order_number}",
+            f"Nama: {order.customer_name}",
+            "",
+            "Rincian Pesanan:",
+            item_lines,
+            f"Total: {total_formatted}",
+        ]
+        if payload.payment_method:
+            wa_lines.append(f"Pembayaran: {payload.payment_method}")
+        if payload.delivery_option:
+            wa_lines.append(f"Layanan: {payload.delivery_option}")
+        if payload.delivery_address:
+            wa_lines.append(f"Alamat: {payload.delivery_address}")
+        if payload.note:
+            wa_lines.append(f"Catatan: {payload.note}")
+        whatsapp_url = f"https://wa.me/{wa_digits}?text={quote('\n'.join(wa_lines))}"
+
+    return PublicOrderCreateResponse(
+        order_id=order.id,
+        order_number=order.order_number,
+        status=order.status,
+        gross_total=order.gross_total,
+        items=summary_items,
+        whatsapp_url=whatsapp_url,
+        created_at=order.created_at,
+    )
+
+
+@router.post("/public/{slug}/chat", response_model=PublicStoreChatResponse)
+def chat_with_public_store_assistant(
+    slug: str,
+    payload: PublicStoreChatRequest,
+    db: Session = Depends(get_db),
+):
+    store = _get_published_store_or_404(slug, db)
+    products = _load_public_products(store.id, db)
+    reply, suggested_ids, source = answer_buyer_question(
+        store=store,
+        products=products,
+        message=payload.message,
+        history=[{"role": m.role, "content": m.content} for m in payload.history],
+    )
+    return PublicStoreChatResponse(
+        reply=reply,
+        suggested_product_ids=suggested_ids,
+        source="ai" if source == "ai" else "store_data",
+    )
