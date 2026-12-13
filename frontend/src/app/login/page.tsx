@@ -14,7 +14,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
-import { apiFetch, saveTokens, type TokenResponse, type UserProfile } from "@/lib/api";
+import {
+  apiFetch,
+  saveTokens,
+  type OTPChallengeResponse,
+  type TokenResponse,
+  type UserProfile,
+} from "@/lib/api";
 
 const loginSchema = z.object({
   identifier: z.string().min(3, "Masukkan username atau email minimal 3 karakter."),
@@ -53,13 +59,18 @@ export default function LoginPage() {
   const onSubmit = async (values: LoginFormValues) => {
     setServerError(null);
     try {
-      const tokens = await apiFetch<TokenResponse>("/api/v1/auth/login", {
+      const challenge = await apiFetch<OTPChallengeResponse>("/api/v1/auth/login", {
         method: "POST",
         body: JSON.stringify(values),
       });
-      saveTokens(tokens);
-      toast.success("Berhasil masuk ke Pranatara.");
-      await redirectAfterAuth();
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("pranatara_otp_email", challenge.email);
+        sessionStorage.setItem("pranatara_otp_purpose", challenge.purpose);
+      }
+      toast.success(challenge.message);
+      router.push(
+        `/verify-otp?email=${encodeURIComponent(challenge.email)}&purpose=${challenge.purpose}`
+      );
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Gagal masuk ke akun.");
     }

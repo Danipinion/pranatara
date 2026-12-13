@@ -1,3 +1,4 @@
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -17,16 +18,20 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.models.models import User, UserSession
+from app.models.models import EmailOTP, User, UserSession
 from app.schemas.auth import (
     GoogleAuthRequest,
     LoginRequest,
+    OTPChallengeResponse,
     RefreshRequest,
     RegisterRequest,
+    ResendOTPRequest,
     SessionResponse,
     TokenResponse,
     UserResponse,
+    VerifyOTPRequest,
 )
+from app.services.email import send_otp_email
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
@@ -34,7 +39,11 @@ router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 def _extract_client_meta(request: Request) -> tuple[str, str]:
     device_info = request.headers.get("user-agent", "Unknown Device")[:255]
     forwarded = request.headers.get("x-forwarded-for")
-    ip_address = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    ip_address = (
+        forwarded.split(",")[0].strip()
+        if forwarded
+        else (request.client.host if request.client else "unknown")
+    )
     return device_info, ip_address[:64]
 
 
@@ -60,8 +69,44 @@ def _create_session_tokens(db: Session, user: User, request: Request) -> TokenRe
     )
 
 
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, request: Request, db: Session = Depends(get_db)):
+def _issue_email_otp(db: Session, user: User, purpose: str) -> OTPChallengeResponse:
+    # Invalidate previous unused OTPs for this user
+    (
+        db.query(EmailOTP)
+        .filter(EmailOTP.user_id == user.id, EmailOTP.is_used.is_(False))
+        .update({"is_used": True})
+    )
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.OTP_EXPIRE_MINUTES)
+    otp_record = EmailOTP(
+        user_id=user.id,
+        otp_hash=hash_token(code),
+        purpose=purpose,
+        expires_at=expires_at,
+    )
+    db.add(otp_record)
+    db.commit()
+
+    try:
+        send_otp_email(to_email=user.email, code=code, purpose=purpose)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Gagal mengirim email OTP: {exc}",
+        )
+
+    return OTPChallengeResponse(
+        requires_otp=True,
+        email=user.email,
+        purpose="register" if purpose == "register" else "login",
+        expires_in_minutes=settings.OTP_EXPIRE_MINUTES,
+        message=f"Kode OTP 6 digit telah dikirim ke {user.email}.",
+    )
+
+
+@router.post("/register", response_model=OTPChallengeResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     existing = (
         db.query(User)
         .filter(or_(User.email == payload.email, User.username == payload.username))
@@ -79,15 +124,16 @@ def register(payload: RegisterRequest, request: Request, db: Session = Depends(g
         role=payload.role,
         phone_number=payload.phone_number,
         hashed_password=hash_password(payload.password),
+        is_verified=False,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    return _create_session_tokens(db, user, request)
+    return _issue_email_otp(db, user, purpose="register")
 
 
-@router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)):
+@router.post("/login", response_model=OTPChallengeResponse)
+def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = (
         db.query(User)
         .filter(or_(User.username == payload.identifier, User.email == payload.identifier))
@@ -98,7 +144,58 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Username/email atau password salah.",
         )
+    return _issue_email_otp(db, user, purpose="login")
+
+
+@router.post("/verify-otp", response_model=TokenResponse)
+def verify_otp(payload: VerifyOTPRequest, request: Request, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
+
+    otp = (
+        db.query(EmailOTP)
+        .filter(EmailOTP.user_id == user.id, EmailOTP.is_used.is_(False))
+        .order_by(EmailOTP.created_at.desc())
+        .first()
+    )
+    if not otp:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP tidak ditemukan atau sudah digunakan. Silakan kirim ulang kode.",
+        )
+
+    now = datetime.now(timezone.utc)
+    expires_at = otp.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if now > expires_at:
+        otp.is_used = True
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP sudah kedaluwarsa. Silakan kirim ulang kode.",
+        )
+
+    if otp.otp_hash != hash_token(payload.code):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kode OTP salah. Periksa kembali email Anda.",
+        )
+
+    otp.is_used = True
+    user.is_verified = True
+    db.commit()
     return _create_session_tokens(db, user, request)
+
+
+@router.post("/resend-otp", response_model=OTPChallengeResponse)
+def resend_otp(payload: ResendOTPRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Akun tidak ditemukan.")
+    return _issue_email_otp(db, user, purpose=payload.purpose)
 
 
 @router.post("/google", response_model=TokenResponse)
@@ -132,12 +229,13 @@ def google_auth(payload: GoogleAuthRequest, request: Request, db: Session = Depe
             username = f"{base_username}_{suffix}"
             suffix += 1
 
-        user = User(email=email, username=username, google_id=google_id)
+        user = User(email=email, username=username, google_id=google_id, is_verified=True)
         db.add(user)
         db.commit()
         db.refresh(user)
     elif not user.google_id:
         user.google_id = google_id
+        user.is_verified = True
         db.commit()
 
     return _create_session_tokens(db, user, request)

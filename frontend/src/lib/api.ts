@@ -12,6 +12,14 @@ export interface TokenResponse {
   session_id: number;
 }
 
+export interface OTPChallengeResponse {
+  requires_otp: boolean;
+  email: string;
+  purpose: "register" | "login";
+  expires_in_minutes: number;
+  message: string;
+}
+
 export interface UserProfile {
   id: number;
   email: string;

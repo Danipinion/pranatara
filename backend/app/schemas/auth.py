@@ -32,6 +32,24 @@ class RefreshRequest(BaseModel):
     refresh_token: str = Field(..., min_length=10)
 
 
+class VerifyOTPRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+    code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendOTPRequest(BaseModel):
+    email: str = Field(..., max_length=255)
+    purpose: Literal["register", "login"] = "login"
+
+
+class OTPChallengeResponse(BaseModel):
+    requires_otp: bool = True
+    email: str
+    purpose: Literal["register", "login"]
+    expires_in_minutes: int
+    message: str
+
+
 class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str

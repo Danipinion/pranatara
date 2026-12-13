@@ -14,7 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
-import { apiFetch, saveTokens, type TokenResponse } from "@/lib/api";
+import {
+  apiFetch,
+  saveTokens,
+  type OTPChallengeResponse,
+  type TokenResponse,
+} from "@/lib/api";
 
 const registerSchema = z
   .object({
@@ -65,20 +70,21 @@ export default function RegisterPage() {
   const onSubmit = async (values: RegisterFormValues) => {
     setServerError(null);
     try {
-      const tokens = await apiFetch<TokenResponse>("/api/v1/auth/register", {
+      const challenge = await apiFetch<OTPChallengeResponse>("/api/v1/auth/register", {
         method: "POST",
         body: JSON.stringify({
           ...values,
           phone_number: values.phone_number?.trim() || null,
         }),
       });
-      saveTokens(tokens);
-      toast.success("Akun berhasil dibuat.");
-      if (values.role === "merchant") {
-        router.push("/onboarding");
-      } else {
-        router.push("/dashboard");
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("pranatara_otp_email", challenge.email);
+        sessionStorage.setItem("pranatara_otp_purpose", challenge.purpose);
       }
+      toast.success(challenge.message);
+      router.push(
+        `/verify-otp?email=${encodeURIComponent(challenge.email)}&purpose=${challenge.purpose}`
+      );
     } catch (err) {
       setServerError(err instanceof Error ? err.message : "Gagal membuat akun.");
     }
