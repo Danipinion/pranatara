@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.models.models import User, UserSession
+from app.models.models import AuditEvent, User, UserSession
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 bearer_scheme = HTTPBearer()
@@ -44,11 +44,17 @@ def create_access_token(user_id: int, session_id: int) -> str:
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
+def resolve_inactivity_timeout_minutes(user: User | None) -> int:
+    if user and isinstance(user.session_timeout_minutes, int) and user.session_timeout_minutes > 0:
+        return user.session_timeout_minutes
+    return settings.INACTIVITY_TIMEOUT_MINUTES
+
+
 def get_current_session(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> UserSession:
-    """Validate JWT, check session revocation & 1-hour inactivity auto-logout, and update last_active_at."""
+    """Validate JWT, check session revocation & user inactivity timeout, and update last_active_at."""
     token = credentials.credentials
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])
@@ -57,7 +63,7 @@ def get_current_session(
     except (jwt.PyJWTError, KeyError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token tidak valid atau sudah kedaluwarsa.",
+            detail="Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.",
         )
 
     session = (
@@ -68,20 +74,35 @@ def get_current_session(
     if not session or session.is_revoked:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Sesi sudah berakhir atau telah logout.",
+            detail="Sesi sudah berakhir atau telah keluar.",
         )
+
+    user = db.query(User).filter(User.id == session.user_id).first()
+    timeout_minutes = resolve_inactivity_timeout_minutes(user)
 
     now = datetime.now(timezone.utc)
     last_active = session.last_active_at
     if last_active.tzinfo is None:
         last_active = last_active.replace(tzinfo=timezone.utc)
 
-    if now - last_active > timedelta(minutes=settings.INACTIVITY_TIMEOUT_MINUTES):
+    if now - last_active > timedelta(minutes=timeout_minutes):
         session.is_revoked = True
+        if user and user.stores:
+            db.add(
+                AuditEvent(
+                    store_id=user.stores[0].id,
+                    actor_user_id=user.id,
+                    event_type="auth_auto_logout",
+                    entity_type="session",
+                    entity_id=str(session.id),
+                    summary=f"Sesi berakhir otomatis setelah {timeout_minutes} menit tanpa aktivitas.",
+                    metadata_json={"ip_address": session.ip_address},
+                )
+            )
         db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Auto-logout: tidak ada aktivitas selama lebih dari 1 jam.",
+            detail="Sesi Anda berakhir otomatis karena tidak ada aktivitas. Silakan masuk kembali.",
         )
 
     session.last_active_at = now

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_
+from sqlalchemy import func, not_, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.orders import compute_sales_analytics
@@ -227,9 +227,50 @@ def get_dashboard_summary(
     )
 
 
+def _build_activity_category_clause(category: str):
+    profile_cond = or_(
+        AuditEvent.event_type.ilike("user.%"),
+        AuditEvent.event_type.ilike("%avatar%"),
+        AuditEvent.event_type.ilike("%user_profile%"),
+    )
+    approval_cond = or_(
+        AuditEvent.event_type.ilike("%approval%"),
+        AuditEvent.event_type.ilike("%agent%"),
+        AuditEvent.event_type.ilike("%execute%"),
+        AuditEvent.event_type.ilike("%promo%"),
+    )
+    settings_cond = or_(
+        AuditEvent.event_type.ilike("%telegram%"),
+        AuditEvent.event_type.ilike("%integration%"),
+        AuditEvent.event_type.ilike("%channel%"),
+        AuditEvent.event_type == "store_updated",
+        AuditEvent.event_type.ilike("%setting%"),
+    )
+    auth_cond = or_(
+        AuditEvent.event_type.ilike("%login%"),
+        AuditEvent.event_type.ilike("%logout%"),
+        AuditEvent.event_type.ilike("%session%"),
+        AuditEvent.event_type.ilike("%auth%"),
+    )
+
+    if category == "profile":
+        return profile_cond
+    if category == "approval":
+        return approval_cond
+    if category == "settings":
+        return settings_cond
+    if category == "auth":
+        return auth_cond
+    if category == "store":
+        return not_(or_(profile_cond, approval_cond, settings_cond, auth_cond))
+    return None
+
+
 @router.get("/activity", response_model=list[AuditActivityItem])
 def list_store_activity(
     limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    category: str | None = Query(default=None),
     event_type: str | None = Query(default=None),
     entity_type: str | None = Query(default=None),
     user: User = Depends(require_merchant),
@@ -241,6 +282,10 @@ def list_store_activity(
         .options(joinedload(AuditEvent.actor))
         .filter(AuditEvent.store_id == store.id)
     )
+    if category and category.strip() and category.strip().lower() != "all":
+        clause = _build_activity_category_clause(category.strip().lower())
+        if clause is not None:
+            q = q.filter(clause)
     if event_type and event_type.strip():
         q = q.filter(AuditEvent.event_type == event_type.strip())
     if entity_type and entity_type.strip():
@@ -248,6 +293,7 @@ def list_store_activity(
 
     events = (
         q.order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .offset(offset)
         .limit(limit)
         .all()
     )

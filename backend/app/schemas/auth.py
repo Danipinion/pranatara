@@ -71,6 +71,25 @@ class UserUpdateRequest(BaseModel):
     phone_number: str | None = Field(default=None, max_length=30)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str | None = Field(default=None, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+    confirm_password: str = Field(..., min_length=8, max_length=128)
+    logout_other_sessions: bool = True
+
+    @model_validator(mode="after")
+    def validate_match(self) -> "ChangePasswordRequest":
+        if self.new_password != self.confirm_password:
+            raise ValueError("Konfirmasi kata sandi tidak cocok.")
+        return self
+
+
+class SecurityPreferencesUpdateRequest(BaseModel):
+    require_login_otp: bool | None = None
+    session_timeout_minutes: Literal[15, 30, 60, 240, 1440] | None = None
+    current_password: str | None = Field(default=None, max_length=128)
+
+
 class UserResponse(BaseModel):
     id: int
     email: str
@@ -80,7 +99,18 @@ class UserResponse(BaseModel):
     avatar_url: str | None = None
     has_store: bool
     is_verified: bool = True
+    has_password: bool = True
+    has_google: bool = False
+    require_login_otp: bool = True
+    session_timeout_minutes: int = 60
+    password_changed_at: datetime | None = None
     created_at: datetime
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str
+    revoked_other_sessions: int = 0
+    user: UserResponse
 
 
 class SessionResponse(BaseModel):

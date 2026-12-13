@@ -31,6 +31,11 @@ class User(Base):
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     google_id: Mapped[str | None] = mapped_column(String(255), unique=True, nullable=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    require_login_otp: Mapped[bool] = mapped_column(Boolean, default=True)
+    session_timeout_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
     stores: Mapped[list["Store"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
