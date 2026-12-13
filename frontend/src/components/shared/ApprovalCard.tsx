@@ -24,9 +24,9 @@ interface ApprovalCardProps {
 }
 
 const STATUS_STYLE: Record<ApprovalCardProps["status"], string> = {
-  pending: "bg-[#b58900]/15 text-[#b58900] border-[#b58900]/30",
-  approved: "bg-[#859900]/15 text-[#859900] border-[#859900]/30",
-  rejected: "bg-[#dc322f]/15 text-[#dc322f] border-[#dc322f]/30",
+  pending: "bg-[#856400]/15 text-[#856400] border-[#856400]/30",
+  approved: "bg-[#596b00]/15 text-[#596b00] border-[#596b00]/30",
+  rejected: "bg-[#be2523]/15 text-[#be2523] border-[#be2523]/30",
 };
 
 export function ApprovalCard({
@@ -48,67 +48,69 @@ export function ApprovalCard({
   };
 
   return (
-    <Card className="border shadow-sm">
-      <CardHeader className="flex flex-row items-start justify-between gap-2 pb-3">
+    <Card className="rounded-lg border-[#dcd4be] bg-[#fefbf3] shadow-sm">
+      <CardHeader className="flex flex-row items-start justify-between gap-4 px-6 pt-6 pb-3">
         <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          <p className="text-xs font-semibold uppercase tracking-wide text-[#586e75]">
             {proposal.action_type.replace("_", " ")}
           </p>
-          <CardTitle className="text-base mt-1">{proposal.summary}</CardTitle>
+          <CardTitle className="text-base font-semibold text-[#073642] mt-1.5 leading-snug">
+            {proposal.summary}
+          </CardTitle>
         </div>
-        <Badge variant="outline" className={STATUS_STYLE[status]}>
+        <Badge variant="outline" className={`rounded-md px-2.5 py-1 capitalize ${STATUS_STYLE[status]}`}>
           {status}
         </Badge>
       </CardHeader>
 
       {proposal.reasoning && (
-        <CardContent className="text-sm text-muted-foreground space-y-2 pb-3">
+        <CardContent className="px-6 pb-4 text-sm text-[#586e75] leading-relaxed">
           <p>{proposal.reasoning}</p>
         </CardContent>
       )}
 
       {status === "pending" && (
-        <CardFooter className="flex flex-col items-stretch gap-3 pt-2">
+        <CardFooter className="flex flex-col items-stretch gap-3 px-6 pb-6 pt-2">
           {!rejecting ? (
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-3">
               <Button
-                className="flex-1"
+                className="flex-1 min-h-11 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
                 disabled={isSubmitting}
                 onClick={() => onApprove(approvalId)}
               >
-                <Check className="h-4 w-4 mr-1.5" />
-                Setujui & Jalankan
+                <Check className="h-4 w-4 mr-2" />
+                Setujui dan Jalankan
               </Button>
               <Button
                 variant="outline"
-                className="flex-1"
+                className="flex-1 min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
                 disabled={isSubmitting}
                 onClick={() => setRejecting(true)}
               >
-                <X className="h-4 w-4 mr-1.5" />
-                Tolak & Revisi
+                <X className="h-4 w-4 mr-2" />
+                Tolak dan Minta Revisi
               </Button>
             </div>
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-3">
               <Textarea
-                placeholder="Tulis alasan penolakan agar agen bisa merevisi usulan..."
+                placeholder="Tulis alasan penolakan agar agen merevisi usulannya..."
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                rows={2}
+                rows={3}
+                className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2.5">
                 <Button
-                  variant="destructive"
-                  size="sm"
+                  className="min-h-11 px-5 rounded-md bg-[#be2523] text-[#fdf6e3] hover:bg-[#be2523]/90"
                   disabled={isSubmitting || !reason.trim()}
                   onClick={handleConfirmReject}
                 >
-                  Kirim Alasan & Minta Revisi
+                  Kirim Alasan dan Revisi
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  className="min-h-11 px-4 rounded-md"
                   disabled={isSubmitting}
                   onClick={() => setRejecting(false)}
                 >
