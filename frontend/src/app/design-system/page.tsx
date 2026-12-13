@@ -1,25 +1,21 @@
 "use client";
 
 import { useState } from "react";
-import { Bot, CheckCircle2, Package, Sparkles, Store } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  CheckCircle2,
+  ChevronDown,
+  Package,
+  Search,
+  SlidersHorizontal,
+  Store,
+  X,
+} from "lucide-react";
 import { ApprovalCard } from "@/components/shared/ApprovalCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -32,182 +28,231 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 
 export default function DesignSystemPage() {
+  const [segment, setSegment] = useState<"harian" | "mingguan" | "bulanan">("harian");
   const [demoStatus, setDemoStatus] = useState<"pending" | "approved" | "rejected">("pending");
-  const [lastAction, setLastAction] = useState<string>("Belum ada aksi.");
+  const [lastAction, setLastAction] = useState("Belum ada aksi.");
 
   return (
-    <div className="min-h-screen bg-muted/30 py-10 px-4 md:px-8">
-      <div className="max-w-5xl mx-auto space-y-10">
-        {/* Header */}
-        <header className="space-y-2 border-b pb-6">
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary">Pranatara UI Kit</Badge>
-            <Badge variant="outline">v0.1.0</Badge>
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight">Design System Pranatara</h1>
-          <p className="text-muted-foreground">
-            Kumpulan komponen, tipografi, warna, dan pola interaksi standar untuk seluruh halaman aplikasi.
+    <div className="min-h-screen bg-[#fdf6e3] text-[#073642] py-12 px-4 md:px-8">
+      <div className="max-w-5xl mx-auto space-y-8">
+        {/* Centered Editorial Header */}
+        <header className="text-center space-y-2 pb-4">
+          <Badge className="rounded-full bg-[#eee8d5] text-[#586e75] border-[#e2dcc8] px-3 py-1">
+            Solarized Light • Poppins
+          </Badge>
+          <h1 className="text-3xl md:text-4xl font-semibold tracking-tight">Design System</h1>
+          <p className="text-sm text-[#586e75] max-w-xl mx-auto">
+            Sistem desain Pranatara dengan palet Solarized Light yang hangat, nyaman dibaca UMKM, dan konsisten di semua perangkat.
           </p>
         </header>
 
-        {/* 1. Colors & Typography */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">1. Warna & Tipografi</h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <div className="rounded-lg border bg-background p-3 space-y-2">
-              <div className="h-12 rounded-md bg-primary" />
-              <p className="text-xs font-medium">Primary</p>
-            </div>
-            <div className="rounded-lg border bg-background p-3 space-y-2">
-              <div className="h-12 rounded-md bg-secondary" />
-              <p className="text-xs font-medium">Secondary</p>
-            </div>
-            <div className="rounded-lg border bg-background p-3 space-y-2">
-              <div className="h-12 rounded-md bg-muted" />
-              <p className="text-xs font-medium">Muted</p>
-            </div>
-            <div className="rounded-lg border bg-background p-3 space-y-2">
-              <div className="h-12 rounded-md bg-destructive" />
-              <p className="text-xs font-medium">Destructive</p>
-            </div>
-          </div>
-
-          <Card>
-            <CardContent className="pt-6 space-y-2">
-              <h1 className="text-3xl font-bold">Heading 1 — Judul Halaman</h1>
-              <h2 className="text-2xl font-semibold">Heading 2 — Judul Bagian</h2>
-              <h3 className="text-lg font-medium">Heading 3 — Judul Kartu</h3>
-              <p className="text-sm text-muted-foreground">
-                Body text — Digunakan untuk deskripsi produk, ringkasan analisis agen, dan panduan user awam.
-              </p>
+        {/* Bento Grid Row 1: Buttons + Tags & Badges */}
+        <div className="grid gap-5 md:grid-cols-2">
+          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
+                Buttons
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button className="rounded-full px-6 bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90">
+                  Simpan Toko
+                </Button>
+                <Button
+                  variant="outline"
+                  className="rounded-full px-6 border-[#073642]/30 bg-transparent hover:bg-[#eee8d5]"
+                >
+                  Pratinjau
+                </Button>
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="rounded-full border-[#e2dcc8] bg-[#eee8d5]/60"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+                <Button
+                  size="icon"
+                  variant="outline"
+                  className="rounded-full border-[#e2dcc8] bg-[#eee8d5]/60"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button className="rounded-full px-6 bg-[#eee8d5] text-[#073642] hover:bg-[#e2dcc8]">
+                  Draft
+                </Button>
+                <Button size="sm" className="rounded-full bg-[#cb4b16] text-[#fdf6e3] hover:bg-[#cb4b16]/90">
+                  Terbitkan
+                </Button>
+                <Button size="icon" className="rounded-full bg-[#eee8d5] text-[#073642] hover:bg-[#e2dcc8]">
+                  <ArrowRight className="h-4 w-4" />
+                </Button>
+              </div>
             </CardContent>
           </Card>
-        </section>
 
-        {/* 2. Buttons & Badges */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">2. Tombol & Badge Status</h2>
-          <Card>
-            <CardContent className="pt-6 space-y-6">
-              <div className="flex flex-wrap gap-3">
-                <Button>Primary</Button>
-                <Button variant="secondary">Secondary</Button>
-                <Button variant="outline">Outline</Button>
-                <Button variant="ghost">Ghost</Button>
-                <Button variant="destructive">Destructive</Button>
-                <Button size="sm">Small</Button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Badge>Default</Badge>
-                <Badge variant="secondary">Secondary</Badge>
-                <Badge variant="outline">Outline</Badge>
-                <Badge className="bg-amber-100 text-amber-800 border-amber-200" variant="outline">
-                  Pending Approval
+          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
+                Tags & Badges
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge className="rounded-full bg-[#cb4b16] text-[#fdf6e3] px-3 py-1">SEMUA</Badge>
+                <Badge className="rounded-full bg-[#eee8d5] text-[#073642] px-3 py-1">KULINER</Badge>
+                <Badge className="rounded-full bg-[#eee8d5] text-[#073642] px-3 py-1">
+                  Stok Menipis <ChevronDown className="h-3 w-3 ml-1 inline" />
                 </Badge>
-                <Badge className="bg-emerald-100 text-emerald-800 border-emerald-200" variant="outline">
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="outline" className="rounded-full border-[#e2dcc8] text-[#586e75] px-3 py-1">
+                  Reset Filter <X className="h-3 w-3 ml-1 inline" />
+                </Badge>
+                <Badge className="rounded-full bg-[#859900]/15 text-[#859900] border-[#859900]/30" variant="outline">
                   Approved
                 </Badge>
-                <Badge className="bg-rose-100 text-rose-800 border-rose-200" variant="outline">
+                <Badge className="rounded-full bg-[#b58900]/15 text-[#b58900] border-[#b58900]/30" variant="outline">
+                  Pending
+                </Badge>
+                <Badge className="rounded-full bg-[#dc322f]/15 text-[#dc322f] border-[#dc322f]/30" variant="outline">
                   Rejected
                 </Badge>
               </div>
             </CardContent>
           </Card>
-        </section>
+        </div>
 
-        {/* 3. Form Controls */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">3. Komponen Form</h2>
-          <Card>
-            <CardContent className="pt-6 grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="ds-name">Nama Toko / Produk</Label>
-                <Input id="ds-name" placeholder="Contoh: Kopi Susu Gula Aren" />
+        {/* Bento Grid Row 2: Search & Inputs + Segmented Controls & Info Block */}
+        <div className="grid gap-5 md:grid-cols-3">
+          <Card className="md:col-span-2 rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="pb-3">
+              <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
+                Inputs & Search
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="relative flex items-center">
+                <Search className="h-4 w-4 text-[#586e75] absolute left-4" />
+                <Input
+                  placeholder="Cari produk atau riwayat aksi agen..."
+                  className="rounded-full pl-10 pr-24 bg-[#fdf6e3] border-[#e2dcc8]"
+                />
+                <span className="absolute right-2 rounded-full bg-[#eee8d5] text-[#073642] text-xs font-medium px-3 py-1">
+                  Filter
+                </span>
               </div>
-              <div className="space-y-2">
-                <Label>Sektor Usaha</Label>
-                <Select defaultValue="kuliner">
-                  <SelectTrigger>
-                    <SelectValue placeholder="Pilih sektor" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="kuliner">Kuliner</SelectItem>
-                    <SelectItem value="ritel">Ritel / Toko</SelectItem>
-                    <SelectItem value="jasa">Jasa</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2 md:col-span-2">
-                <Label htmlFor="ds-desc">Deskripsi Singkat</Label>
-                <Textarea id="ds-desc" placeholder="Tulis deskripsi produk atau catatan..." rows={2} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-[#586e75]">Sektor UMKM</Label>
+                  <Select defaultValue="kuliner">
+                    <SelectTrigger className="rounded-xl bg-[#fdf6e3] border-[#e2dcc8]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="kuliner">Kuliner</SelectItem>
+                      <SelectItem value="ritel">Ritel</SelectItem>
+                      <SelectItem value="jasa">Jasa</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-[#586e75]">Catatan</Label>
+                  <Textarea
+                    rows={1}
+                    placeholder="Instruksi singkat untuk agen..."
+                    className="rounded-xl bg-[#fdf6e3] border-[#e2dcc8] min-h-9"
+                  />
+                </div>
               </div>
             </CardContent>
           </Card>
-        </section>
 
-        {/* 4. Stat Cards & Dialog */}
-        <section className="space-y-4">
-          <h2 className="text-xl font-semibold">4. Kartu Ringkasan & Dialog</h2>
-          <div className="grid gap-4 sm:grid-cols-3">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium">Total Produk</CardTitle>
-                <Package className="h-4 w-4 text-muted-foreground" />
+          <div className="space-y-5">
+            <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-xs font-medium uppercase tracking-wider text-[#586e75]">
+                  Segmented Control
+                </CardTitle>
               </CardHeader>
               <CardContent>
-                <p className="text-2xl font-bold">24</p>
-                <p className="text-xs text-muted-foreground">3 stok menipis</p>
+                <div className="inline-flex rounded-full border border-[#e2dcc8] bg-[#fdf6e3] p-1 w-full">
+                  {(["harian", "mingguan", "bulanan"] as const).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setSegment(item)}
+                      className={`flex-1 rounded-full py-1.5 text-xs font-medium capitalize transition-colors ${
+                        segment === item
+                          ? "bg-[#073642] text-[#fdf6e3]"
+                          : "text-[#586e75] hover:text-[#073642]"
+                      }`}
+                    >
+                      {item}
+                    </button>
+                  ))}
+                </div>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium">Status Toko</CardTitle>
-                <Store className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <p className="text-2xl font-bold">Aktif</p>
-                <p className="text-xs text-muted-foreground">/toko/kopi-nusantara</p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between pb-2">
-                <CardTitle className="text-sm font-medium">Aksi Agen AI</CardTitle>
-                <Bot className="h-4 w-4 text-muted-foreground" />
-              </CardHeader>
-              <CardContent>
-                <p className="text-2xl font-bold">1 Pending</p>
-                <p className="text-xs text-muted-foreground">Menunggu persetujuan</p>
+
+            <Card className="rounded-2xl border-[#e2dcc8] bg-[#eee8d5]/60 shadow-xs">
+              <CardContent className="pt-5 flex items-start gap-2.5 text-xs text-[#586e75]">
+                <CheckCircle2 className="h-4 w-4 text-[#2aa198] shrink-0 mt-0.5" />
+                <p>
+                  Setiap aksi kritis agen (publikasi toko, diskon, auto-post) wajib melewati persetujuan pemilik UMKM.
+                </p>
               </CardContent>
             </Card>
           </div>
+        </div>
 
-          <Dialog>
-            <DialogTrigger className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium shadow-xs hover:bg-accent hover:text-accent-foreground">
-              <Sparkles className="h-4 w-4 mr-2" />
-              Buka Contoh Dialog
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Pratinjau Dialog Pranatara</DialogTitle>
-                <DialogDescription>
-                  Digunakan untuk form tambah produk, pratinjau toko, atau detail aktivitas agen.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="flex items-center gap-2 text-sm text-emerald-700 bg-emerald-50 p-3 rounded-md">
-                <CheckCircle2 className="h-4 w-4" />
-                Komponen dialog siap digunakan di seluruh halaman.
-              </div>
-            </DialogContent>
-          </Dialog>
-        </section>
+        {/* Bento Grid Row 3: Dashboard KPIs */}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-[#586e75]">Total Produk</CardTitle>
+              <Package className="h-4 w-4 text-[#2aa198]" />
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold">24</p>
+              <p className="text-xs text-[#cb4b16]">3 stok menipis</p>
+            </CardContent>
+          </Card>
+          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-[#586e75]">Toko Publik</CardTitle>
+              <Store className="h-4 w-4 text-[#268bd2]" />
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold">Aktif</p>
+              <p className="text-xs text-[#586e75]">/toko/kopi-nusantara</p>
+            </CardContent>
+          </Card>
+          <Card className="rounded-2xl border-[#e2dcc8] bg-[#fefbf3] shadow-xs">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-xs font-medium text-[#586e75]">Persetujuan Agen</CardTitle>
+              <Bot className="h-4 w-4 text-[#cb4b16]" />
+            </CardHeader>
+            <CardContent>
+              <p className="text-2xl font-bold">1 Pending</p>
+              <p className="text-xs text-[#586e75]">Menunggu review Anda</p>
+            </CardContent>
+          </Card>
+        </div>
 
-        {/* 5. Pranatara HITL ApprovalCard */}
-        <section className="space-y-4">
+        {/* Bento Grid Row 4: HITL Approval Card */}
+        <section className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold">5. Kartu Persetujuan Agen (Human-in-the-Loop)</h2>
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-[#586e75]">
+              Human-in-the-Loop Approval Card
+            </h2>
             <Button
               variant="ghost"
               size="sm"
+              className="rounded-full text-xs"
               onClick={() => {
                 setDemoStatus("pending");
                 setLastAction("Reset ke pending.");
@@ -234,7 +279,7 @@ export default function DesignSystemPage() {
               setLastAction(`Ditolak dengan alasan: "${reason}" → Agen akan merevisi.`);
             }}
           />
-          <p className="text-xs text-muted-foreground">Status interaksi: {lastAction}</p>
+          <p className="text-xs text-[#586e75]">Status interaksi: {lastAction}</p>
         </section>
       </div>
     </div>
