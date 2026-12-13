@@ -10,6 +10,8 @@ import {
   LogOut,
   MoreHorizontal,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Receipt,
   Settings,
   ShieldCheck,
@@ -96,6 +98,23 @@ export function AppShell({
     propStoreStatus ?? store?.storefront_status ?? (store?.is_published ? "published" : "draft")
   );
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = localStorage.getItem("pranatara_sidebar_collapsed");
+    if (saved === "1") setSidebarCollapsed(true);
+  }, []);
+
+  const toggleSidebar = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      if (typeof window !== "undefined") {
+        localStorage.setItem("pranatara_sidebar_collapsed", next ? "1" : "0");
+      }
+      return next;
+    });
+  };
 
   const isMoreRouteActive = MOBILE_MORE_ITEMS.some(
     (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
@@ -189,92 +208,142 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[#fdf6e3] text-[#073642] flex flex-col lg:flex-row">
-      {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:justify-between border-r border-[#dcd4be] bg-[#fefbf3] p-5 shrink-0">
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <Link href="/dashboard/ringkasan" className="flex items-center gap-3 px-2">
+      {/* Desktop Sidebar (fixed 100vh sticky with collapse toggle) */}
+      <aside
+        className={cn(
+          "hidden lg:flex lg:flex-col lg:sticky lg:top-0 lg:h-screen border-r border-[#dcd4be] bg-[#fefbf3] shrink-0 transition-[width] duration-200",
+          sidebarCollapsed ? "lg:w-[76px] p-3" : "lg:w-64 p-4"
+        )}
+      >
+        {/* Top Header + Toggle */}
+        <div className="space-y-3 shrink-0">
+          <div
+            className={cn(
+              "flex items-center gap-2",
+              sidebarCollapsed ? "flex-col justify-center" : "justify-between px-1"
+            )}
+          >
+            <Link
+              href="/dashboard/ringkasan"
+              title="Pranatara"
+              className="flex items-center gap-2.5 min-w-0"
+            >
               <span className="h-9 w-9 rounded-md bg-[#073642] text-[#fdf6e3] flex items-center justify-center font-bold text-base shrink-0">
                 P
               </span>
-              <div className="min-w-0">
-                <p className="text-base font-semibold tracking-tight leading-tight">Pranatara</p>
-                <p className="text-xs text-[#586e75] truncate">Workspace UMKM</p>
-              </div>
+              {!sidebarCollapsed && (
+                <div className="min-w-0">
+                  <p className="text-base font-semibold tracking-tight leading-tight">Pranatara</p>
+                  <p className="text-xs text-[#586e75] truncate">Workspace UMKM</p>
+                </div>
+              )}
             </Link>
 
-            {store && (
-              <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3] px-3 py-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[#073642] truncate">{store.name}</p>
-                  <p className="text-[11px] text-[#586e75] truncate">Status toko web</p>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={cn("rounded-md text-[11px] px-2 py-0.5 shrink-0", statusBadge.className)}
-                >
-                  {statusBadge.label}
-                </Badge>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+              title={sidebarCollapsed ? "Perluas sidebar" : "Ciutkan sidebar"}
+              className="h-9 w-9 rounded-md border border-[#dcd4be] bg-[#fdf6e3] text-[#586e75] hover:text-[#073642] hover:bg-[#eee8d5] inline-flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
           </div>
 
-          <nav aria-label="Menu utama" className="flex flex-col gap-1.5">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-              const isAgent = item.href === "/dashboard/agen";
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={cn(
-                    "min-h-11 flex items-center justify-between gap-3 rounded-md px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]",
-                    active
-                      ? "bg-[#073642] text-[#fdf6e3]"
-                      : "text-[#586e75] hover:bg-[#eee8d5] hover:text-[#073642]"
-                  )}
-                >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <Icon className="h-4 w-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {isAgent && pendingCount > 0 && (
-                    <span
-                      aria-label={`${pendingCount} usulan menunggu persetujuan`}
-                      className={cn(
-                        "inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded text-[11px] font-semibold tabular-nums shrink-0",
-                        active
-                          ? "bg-[#b54012] text-[#fdf6e3]"
-                          : "bg-[#b54012] text-[#fdf6e3]"
-                      )}
-                    >
-                      {pendingCount > 99 ? "99+" : pendingCount}
-                    </span>
-                  )}
-                </Link>
-              );
-            })}
-          </nav>
+          {store && !sidebarCollapsed && (
+            <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3] px-3 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-[#073642] truncate">{store.name}</p>
+                <p className="text-[11px] text-[#586e75] truncate">Status toko web</p>
+              </div>
+              <Badge
+                variant="outline"
+                className={cn("rounded-md text-[11px] px-2 py-0.5 shrink-0", statusBadge.className)}
+              >
+                {statusBadge.label}
+              </Badge>
+            </div>
+          )}
         </div>
 
-        <div className="space-y-3 pt-4 border-t border-[#dcd4be]">
-          <div className="flex items-center gap-3 px-2">
+        {/* Scrollable Middle Navigation */}
+        <nav
+          aria-label="Menu utama"
+          className="flex-1 overflow-y-auto py-4 flex flex-col gap-1 min-h-0"
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+            const isAgent = item.href === "/dashboard/agen";
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                title={sidebarCollapsed ? item.label : undefined}
+                className={cn(
+                  "relative min-h-11 flex items-center rounded-md text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]",
+                  sidebarCollapsed ? "justify-center px-2" : "justify-between gap-3 px-3.5 py-2.5",
+                  active
+                    ? "bg-[#073642] text-[#fdf6e3]"
+                    : "text-[#586e75] hover:bg-[#eee8d5] hover:text-[#073642]"
+                )}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                </span>
+                {isAgent && pendingCount > 0 && (
+                  <span
+                    aria-label={`${pendingCount} usulan menunggu persetujuan`}
+                    className={cn(
+                      "inline-flex items-center justify-center rounded text-[11px] font-semibold tabular-nums bg-[#b54012] text-[#fdf6e3] shrink-0",
+                      sidebarCollapsed
+                        ? "absolute top-1.5 right-1.5 min-w-4 h-4 px-1 text-[10px]"
+                        : "min-w-5 h-5 px-1.5"
+                    )}
+                  >
+                    {pendingCount > 99 ? "99+" : pendingCount}
+                  </span>
+                )}
+              </Link>
+            );
+          })}
+        </nav>
+
+        {/* Pinned Bottom Profile & Logout (always visible in 100vh) */}
+        <div className="space-y-2.5 pt-3 border-t border-[#dcd4be] shrink-0">
+          <div
+            className={cn(
+              "flex items-center gap-3",
+              sidebarCollapsed ? "justify-center" : "px-1.5"
+            )}
+          >
             <Avatar initials={initials} size="sm" tone="accent" status="online" />
-            <div className="min-w-0">
-              <p className="text-sm font-semibold truncate">{storeName || username || "Akun"}</p>
-              <p className="text-xs text-[#586e75] capitalize truncate">
-                {storeSector ? `Sektor ${storeSector}` : "Merchant"}
-              </p>
-            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0">
+                <p className="text-sm font-semibold truncate">{storeName || username || "Akun"}</p>
+                <p className="text-xs text-[#586e75] capitalize truncate">
+                  {storeSector ? `Sektor ${storeSector}` : "Merchant"}
+                </p>
+              </div>
+            )}
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="w-full min-h-11 flex items-center gap-2.5 rounded-md px-3.5 text-sm font-medium text-[#be2523] hover:bg-[#be2523]/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be2523]"
+            title={sidebarCollapsed ? "Keluar" : undefined}
+            aria-label="Keluar dari akun"
+            className={cn(
+              "w-full min-h-11 flex items-center rounded-md text-sm font-medium text-[#be2523] hover:bg-[#be2523]/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#be2523]",
+              sidebarCollapsed ? "justify-center px-2" : "gap-2.5 px-3.5"
+            )}
           >
-            <LogOut className="h-4 w-4" />
-            <span>Keluar</span>
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!sidebarCollapsed && <span>Keluar</span>}
           </button>
         </div>
       </aside>
@@ -313,8 +382,8 @@ export function AppShell({
         </button>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 min-w-0 pb-24 lg:pb-12 px-4 sm:px-6 lg:px-10 py-6 lg:py-10 max-w-6xl w-full mx-auto">
+      {/* Main Content (wider workspace with tighter side margins) */}
+      <main className="flex-1 min-w-0 pb-24 lg:pb-10 px-4 sm:px-5 lg:px-6 xl:px-8 py-5 lg:py-7 w-full">
         {children}
       </main>
 
