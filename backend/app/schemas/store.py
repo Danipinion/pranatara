@@ -17,6 +17,19 @@ class OnboardingRequest(BaseModel):
     whatsapp_number: str | None = Field(default=None, max_length=30)
 
 
+class StoreUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    sector: Literal["kuliner", "ritel", "jasa"] | None = None
+    description: str | None = Field(default=None, max_length=1000)
+    address: str | None = Field(default=None, min_length=5, max_length=500)
+    city: str | None = Field(default=None, min_length=2, max_length=100)
+    province: str | None = Field(default=None, min_length=2, max_length=100)
+    scale: Literal["mikro", "kecil", "menengah"] | None = None
+    target_audience: str | None = Field(default=None, max_length=255)
+    promo_tone: Literal["santai", "profesional", "promo_hemat"] | None = None
+    whatsapp_number: str | None = Field(default=None, max_length=30)
+
+
 class StoreResponse(BaseModel):
     id: int
     user_id: int

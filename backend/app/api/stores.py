@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import Store, User
-from app.schemas.store import OnboardingRequest, StoreResponse
+from app.schemas.store import OnboardingRequest, StoreResponse, StoreUpdateRequest
 
 router = APIRouter(prefix="/api/v1/stores", tags=["Stores & Onboarding"])
 
@@ -71,6 +71,24 @@ def get_my_store(
     store = db.query(Store).filter(Store.user_id == user.id).first()
     if not store:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Toko belum dibuat (silakan onboarding).")
+    return store
+
+
+@router.patch("/me", response_model=StoreResponse)
+def update_my_store(
+    payload: StoreUpdateRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = db.query(Store).filter(Store.user_id == user.id).first()
+    if not store:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Toko belum dibuat.")
+
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(store, field, value)
+
+    db.commit()
+    db.refresh(store)
     return store
 
 

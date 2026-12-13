@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Bot, LayoutDashboard, LogOut, Package, ShieldCheck, Store } from "lucide-react";
+import { Bot, LayoutDashboard, LogOut, Package, Settings, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Avatar } from "@/components/ui/avatar";
 import { apiFetch, clearTokens } from "@/lib/api";
@@ -16,10 +16,11 @@ interface AppShellProps {
 }
 
 const NAV_ITEMS = [
-  { href: "/dashboard", label: "Ringkasan", icon: LayoutDashboard },
-  { href: "/dashboard#agen-ai", label: "Agen AI", icon: Bot },
-  { href: "/dashboard#produk", label: "Produk", icon: Package },
-  { href: "/dashboard#sesi", label: "Keamanan", icon: ShieldCheck },
+  { href: "/dashboard/ringkasan", label: "Ringkasan", icon: LayoutDashboard },
+  { href: "/dashboard/agen", label: "Agen AI", icon: Bot },
+  { href: "/dashboard/produk", label: "Produk", icon: Package },
+  { href: "/dashboard/keamanan", label: "Keamanan", icon: ShieldCheck },
+  { href: "/dashboard/pengaturan", label: "Pengaturan", icon: Settings },
 ];
 
 export function AppShell({ children, storeName, storeSector, username }: AppShellProps) {
@@ -37,7 +38,7 @@ export function AppShell({ children, storeName, storeSector, username }: AppShel
     try {
       await apiFetch("/api/v1/auth/logout", { method: "POST" }, true);
     } catch {
-      // proceed to clear local tokens regardless
+      // clear tokens even if backend session already expired
     } finally {
       clearTokens();
       toast.success("Berhasil keluar dari akun.");
@@ -50,7 +51,7 @@ export function AppShell({ children, storeName, storeSector, username }: AppShel
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:justify-between border-r border-[#dcd4be] bg-[#fefbf3] p-5 shrink-0">
         <div className="space-y-8">
-          <Link href="/dashboard" className="flex items-center gap-3 px-2">
+          <Link href="/dashboard/ringkasan" className="flex items-center gap-3 px-2">
             <span className="h-9 w-9 rounded-md bg-[#073642] text-[#fdf6e3] flex items-center justify-center font-bold text-base">
               P
             </span>
@@ -63,14 +64,14 @@ export function AppShell({ children, storeName, storeSector, username }: AppShel
           <nav aria-label="Menu utama" className="flex flex-col gap-1.5">
             {NAV_ITEMS.map((item) => {
               const Icon = item.icon;
-              const isRoot = item.href === "/dashboard" && pathname === "/dashboard";
+              const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   className={cn(
                     "min-h-11 flex items-center gap-3 rounded-md px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]",
-                    isRoot
+                    active
                       ? "bg-[#073642] text-[#fdf6e3]"
                       : "text-[#586e75] hover:bg-[#eee8d5] hover:text-[#073642]"
                   )}
@@ -136,22 +137,22 @@ export function AppShell({ children, storeName, storeSector, username }: AppShel
       {/* Mobile Bottom Navigation (PWA) */}
       <nav
         aria-label="Navigasi bawah"
-        className="lg:hidden fixed bottom-0 inset-x-0 border-t border-[#dcd4be] bg-[#fefbf3]/95 backdrop-blur flex justify-around py-1.5 z-40"
+        className="lg:hidden fixed bottom-0 inset-x-0 border-t border-[#dcd4be] bg-[#fefbf3]/95 backdrop-blur grid grid-cols-5 py-1.5 z-40"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
-          const active = item.href === "/dashboard" && pathname === "/dashboard";
+          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (
             <Link
               key={item.href}
               href={item.href}
               className={cn(
-                "min-h-11 min-w-14 flex flex-col items-center justify-center gap-1 px-2 text-[11px] font-medium rounded-md",
+                "min-h-11 flex flex-col items-center justify-center gap-1 px-1 text-[10px] font-medium rounded-md",
                 active ? "text-[#b54012]" : "text-[#586e75]"
               )}
             >
               <Icon className="h-5 w-5" />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
             </Link>
           );
         })}
