@@ -191,6 +191,7 @@ export function AppShell({
     .toUpperCase();
 
   const statusBadge = getStoreStatusBadge(liveStoreStatus, store?.is_published);
+  const avatarUrl = dashboardCtx?.user?.avatar_url ?? undefined;
 
   const handleLogout = async () => {
     try {
@@ -320,7 +321,14 @@ export function AppShell({
               sidebarCollapsed ? "justify-center" : "px-1.5"
             )}
           >
-            <Avatar initials={initials} size="sm" tone="accent" status="online" />
+            <Avatar
+              initials={initials}
+              src={avatarUrl}
+              alt={effectiveName}
+              size="sm"
+              tone="accent"
+              status="online"
+            />
             {!sidebarCollapsed && (
               <div className="min-w-0">
                 <p className="text-sm font-semibold truncate">{storeName || username || "Akun"}</p>

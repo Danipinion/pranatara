@@ -1,7 +1,7 @@
 import secrets
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 from sqlalchemy import or_
@@ -34,6 +34,14 @@ from app.schemas.auth import (
     VerifyOTPRequest,
 )
 from app.services.email import send_otp_email
+from app.services.storage import delete_minio_object_by_url, upload_user_avatar
+
+ALLOWED_AVATAR_TYPES = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+}
+MAX_AVATAR_BYTES = 5 * 1024 * 1024  # 5 MB
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
@@ -342,6 +350,7 @@ def _serialize_user(user: User) -> UserResponse:
         username=user.username,
         role=user.role,
         phone_number=user.phone_number,
+        avatar_url=user.avatar_url,
         has_store=len(user.stores) > 0,
         is_verified=bool(user.is_verified),
         created_at=user.created_at,
@@ -403,6 +412,90 @@ def update_me(
             )
         db.commit()
         db.refresh(user)
+
+    return _serialize_user(user)
+
+
+@router.post("/me/avatar", response_model=UserResponse)
+async def upload_me_avatar(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    content_type = (file.content_type or "").lower()
+    if content_type not in ALLOWED_AVATAR_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Format foto profil harus JPG, PNG, atau WebP.",
+        )
+
+    data = await file.read()
+    if not data:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File foto tidak boleh kosong.",
+        )
+    if len(data) > MAX_AVATAR_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ukuran foto profil maksimal 5 MB.",
+        )
+
+    ext = ALLOWED_AVATAR_TYPES[content_type]
+    try:
+        new_avatar_url = upload_user_avatar(user.id, data, content_type, ext)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Foto belum bisa disimpan saat ini. Silakan coba lagi sebentar.",
+        ) from exc
+
+    old_avatar_url = user.avatar_url
+    user.avatar_url = new_avatar_url
+    if user.stores:
+        db.add(
+            AuditEvent(
+                store_id=user.stores[0].id,
+                actor_user_id=user.id,
+                event_type="user.avatar.updated",
+                entity_type="user",
+                entity_id=str(user.id),
+                summary="Pemilik memperbarui foto profil akun.",
+                metadata_json={"avatar_url": new_avatar_url},
+            )
+        )
+    db.commit()
+    db.refresh(user)
+
+    if old_avatar_url and old_avatar_url != new_avatar_url:
+        delete_minio_object_by_url(old_avatar_url)
+
+    return _serialize_user(user)
+
+
+@router.delete("/me/avatar", response_model=UserResponse)
+def delete_me_avatar(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    old_avatar_url = user.avatar_url
+    if old_avatar_url:
+        user.avatar_url = None
+        if user.stores:
+            db.add(
+                AuditEvent(
+                    store_id=user.stores[0].id,
+                    actor_user_id=user.id,
+                    event_type="user.avatar.deleted",
+                    entity_type="user",
+                    entity_id=str(user.id),
+                    summary="Pemilik menghapus foto profil akun.",
+                    metadata_json={},
+                )
+            )
+        db.commit()
+        db.refresh(user)
+        delete_minio_object_by_url(old_avatar_url)
 
     return _serialize_user(user)
 

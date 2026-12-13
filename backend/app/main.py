@@ -17,6 +17,8 @@ from app.core.database import Base, engine
 from app.models import models as _models  # noqa: F401
 
 POSTGRES_SAFE_MIGRATIONS = [
+    # Users
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url VARCHAR(500)",
     # Products
     "ALTER TABLE products ADD COLUMN IF NOT EXISTS category VARCHAR(80)",
     "ALTER TABLE products ADD COLUMN IF NOT EXISTS sku VARCHAR(64)",

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { RotateCcw, Save, ShieldCheck, User as UserIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Camera, RotateCcw, Save, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
 import { toast } from "sonner";
 import { SecuritySettingsSection } from "@/components/settings/SecuritySettingsSection";
 import { Avatar } from "@/components/ui/avatar";
@@ -77,6 +77,9 @@ export function UserProfileTab({
   onDirtyChange,
 }: UserProfileTabProps) {
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [deletingAvatar, setDeletingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const initialForm = useMemo<ProfileFormState>(
     () => ({
       username: user.username || "",
@@ -137,6 +140,57 @@ export function UserProfileTab({
     }
   };
 
+  const handleAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    const allowed = new Set(["image/jpeg", "image/png", "image/webp"]);
+    if (!allowed.has(file.type)) {
+      toast.error("Format foto profil harus JPG, PNG, atau WebP.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Ukuran foto profil maksimal 5 MB.");
+      return;
+    }
+
+    setUploadingAvatar(true);
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      await apiFetch<UserProfile>(
+        "/api/v1/auth/me/avatar",
+        { method: "POST", body },
+        true
+      );
+      await onUpdated();
+      toast.success("Foto profil berhasil diperbarui.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal mengunggah foto profil.");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleDeleteAvatar = async () => {
+    if (!user.avatar_url || deletingAvatar) return;
+    setDeletingAvatar(true);
+    try {
+      await apiFetch<UserProfile>(
+        "/api/v1/auth/me/avatar",
+        { method: "DELETE" },
+        true
+      );
+      await onUpdated();
+      toast.success("Foto profil berhasil dihapus.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menghapus foto profil.");
+    } finally {
+      setDeletingAvatar(false);
+    }
+  };
+
   const roleLabel = user.role === "merchant" ? "Pemilik UMKM" : "Pembeli";
   const isVerified = user.is_verified !== false;
 
@@ -193,9 +247,10 @@ export function UserProfileTab({
             {/* Ringkasan Akun */}
             <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
+                <div className="flex items-center gap-4 min-w-0">
                   <Avatar
                     initials={getInitials(user.username)}
+                    src={user.avatar_url || undefined}
                     size="lg"
                     tone="primary"
                     status="online"
@@ -228,6 +283,59 @@ export function UserProfileTab({
                       Bergabung sejak {formatJoinedDate(user.created_at)}
                     </p>
                   </div>
+                </div>
+
+                <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={handleAvatarSelected}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={uploadingAvatar || deletingAvatar}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
+                    >
+                      {uploadingAvatar ? (
+                        <>
+                          <Spinner size="sm" className="mr-2" />
+                          Mengunggah...
+                        </>
+                      ) : (
+                        <>
+                          <Camera className="h-4 w-4 mr-2" />
+                          {user.avatar_url ? "Ubah Foto" : "Unggah Foto"}
+                        </>
+                      )}
+                    </Button>
+
+                    {user.avatar_url && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={uploadingAvatar || deletingAvatar}
+                        onClick={handleDeleteAvatar}
+                        className="min-h-11 px-3.5 rounded-md border-[#be2523]/40 bg-[#fdf6e3] text-[#be2523] hover:bg-[#be2523]/10"
+                      >
+                        {deletingAvatar ? (
+                          <Spinner size="sm" />
+                        ) : (
+                          <>
+                            <Trash2 className="h-4 w-4 mr-1.5" />
+                            Hapus Foto
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#586e75]">
+                    JPG, PNG, atau WebP, maksimal 5 MB.
+                  </p>
                 </div>
               </div>
             </section>

@@ -34,13 +34,13 @@ class Settings(BaseSettings):
     VAPID_CLAIM_EMAIL: str = "mailto:admin@pranatara.id"
 
     # MinIO Storage
-    MINIO_ENDPOINT: str = "http://minio:9000"
+    MINIO_ENDPOINT: str = "http://localhost:9000"
     MINIO_ACCESS_KEY: str = "minioadmin"
     MINIO_SECRET_KEY: str = "minioadmin"
     MINIO_BUCKET: str = "pranatara-assets"
     MINIO_PUBLIC_URL: str = "http://localhost:9000"
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 
 settings = Settings()
