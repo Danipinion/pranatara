@@ -1,10 +1,15 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { GoogleLogin } from "@react-oauth/google";
 import { CheckCircle2 } from "lucide-react";
+import { Spinner } from "@/components/ui/spinner";
+import { apiFetch, clearTokens, getAccessToken, type UserProfile } from "@/lib/api";
 
 const GOOGLE_ENABLED = Boolean(process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID);
+const AUTH_PATHS = ["/login", "/register", "/verify-otp"];
 
 interface AuthShellProps {
   title: string;
@@ -14,6 +19,61 @@ interface AuthShellProps {
 }
 
 export function AuthShell({ title, subtitle, children, footer }: AuthShellProps) {
+  const router = useRouter();
+  const [checkingSession, setCheckingSession] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+
+    async function redirectIfAuthenticated() {
+      const token = getAccessToken();
+      if (!token) {
+        if (active) setCheckingSession(false);
+        return;
+      }
+
+      try {
+        const me = await apiFetch<UserProfile>("/api/v1/auth/me", {}, true);
+        if (!active) return;
+
+        let canGoBack = false;
+        if (typeof window !== "undefined" && window.history.length > 1 && document.referrer) {
+          try {
+            const refUrl = new URL(document.referrer);
+            const isSameOrigin = refUrl.origin === window.location.origin;
+            const isAuthPage = AUTH_PATHS.some((p) => refUrl.pathname.startsWith(p));
+            canGoBack = isSameOrigin && !isAuthPage;
+          } catch {
+            canGoBack = false;
+          }
+        }
+
+        if (canGoBack) {
+          router.back();
+        } else {
+          const fallback = me.role === "merchant" && !me.has_store ? "/onboarding" : "/dashboard";
+          router.replace(fallback);
+        }
+      } catch {
+        clearTokens();
+        if (active) setCheckingSession(false);
+      }
+    }
+
+    redirectIfAuthenticated();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (checkingSession) {
+    return (
+      <div className="min-h-screen bg-[#fdf6e3] text-[#073642] flex items-center justify-center">
+        <Spinner size="lg" />
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#fdf6e3] text-[#073642] flex flex-col lg:flex-row">
       {/* Left Brand Panel (Desktop) */}
