@@ -51,6 +51,7 @@ export interface ApprovalCardProps {
   isSubmitting?: boolean;
   onApprove: (id: number) => void;
   onReject: (id: number, reason: string) => void;
+  onDecline?: (id: number, reason?: string) => void;
   proposalVersion?: number;
   parentApprovalId?: number | null;
   executionStatus?: ExecutionStatus | string;
@@ -225,6 +226,7 @@ export function ApprovalCard({
   isSubmitting = false,
   onApprove,
   onReject,
+  onDecline,
   proposalVersion,
   parentApprovalId,
   executionStatus,
@@ -235,14 +237,25 @@ export function ApprovalCard({
   isRetrying = false,
   onRetry,
 }: ApprovalCardProps) {
-  const [rejecting, setRejecting] = useState(false);
+  const [actionMode, setActionMode] = useState<"none" | "revise" | "decline">("none");
   const [reason, setReason] = useState("");
   const [copiedShare, setCopiedShare] = useState(false);
 
-  const handleConfirmReject = () => {
+  const handleConfirmRevise = () => {
     if (!reason.trim()) return;
     onReject(approvalId, reason.trim());
-    setRejecting(false);
+    setActionMode("none");
+    setReason("");
+  };
+
+  const handleConfirmDecline = () => {
+    const trimmed = reason.trim();
+    if (onDecline) {
+      onDecline(approvalId, trimmed || undefined);
+    } else {
+      onReject(approvalId, trimmed || "Ditolak oleh pemilik usaha.");
+    }
+    setActionMode("none");
     setReason("");
   };
 
@@ -1123,10 +1136,10 @@ export function ApprovalCard({
 
       {status === "pending" && (
         <CardFooter className="flex flex-col items-stretch gap-3 px-5 sm:px-6 pb-5 pt-2">
-          {!rejecting ? (
-            <div className="flex flex-col sm:flex-row gap-3">
+          {actionMode === "none" ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <Button
-                className="flex-1 min-h-11 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
+                className="min-h-11 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
                 disabled={isSubmitting}
                 onClick={() => onApprove(approvalId)}
               >
@@ -1138,24 +1151,42 @@ export function ApprovalCard({
                 ) : (
                   <>
                     <Check className="h-4 w-4 mr-2" />
-                    Setujui dan Jalankan
+                    Setuju
                   </>
                 )}
               </Button>
               <Button
                 variant="outline"
-                className="flex-1 min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
+                className="min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
                 disabled={isSubmitting}
-                onClick={() => setRejecting(true)}
+                onClick={() => {
+                  setReason("");
+                  setActionMode("revise");
+                }}
+              >
+                <RefreshCw className="h-4 w-4 mr-2" />
+                Revisi
+              </Button>
+              <Button
+                variant="outline"
+                className="min-h-11 rounded-md border-[#be2523]/40 bg-[#fdf6e3] text-[#be2523] hover:bg-[#be2523]/10"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setReason("");
+                  setActionMode("decline");
+                }}
               >
                 <X className="h-4 w-4 mr-2" />
-                Tolak dan Minta Revisi
+                Tolak
               </Button>
             </div>
-          ) : (
+          ) : actionMode === "revise" ? (
             <div className="space-y-3">
+              <p className="text-xs text-[#586e75]">
+                Jelaskan penyesuaian yang diinginkan agar agen membuat versi revisi baru.
+              </p>
               <Textarea
-                placeholder="Tulis alasan penolakan atau penyesuaian yang diinginkan..."
+                placeholder="Catatan revisi..."
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 rows={3}
@@ -1163,9 +1194,9 @@ export function ApprovalCard({
               />
               <div className="flex flex-wrap gap-2.5">
                 <Button
-                  className="min-h-11 px-5 rounded-md bg-[#be2523] text-[#fdf6e3] hover:bg-[#be2523]/90"
+                  className="min-h-11 px-5 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
                   disabled={isSubmitting || !reason.trim()}
-                  onClick={handleConfirmReject}
+                  onClick={handleConfirmRevise}
                 >
                   {isSubmitting ? (
                     <>
@@ -1173,14 +1204,57 @@ export function ApprovalCard({
                       Mengirim...
                     </>
                   ) : (
-                    "Kirim Alasan dan Revisi"
+                    "Kirim Catatan Revisi"
                   )}
                 </Button>
                 <Button
                   variant="ghost"
                   className="min-h-11 px-4 rounded-md"
                   disabled={isSubmitting}
-                  onClick={() => setRejecting(false)}
+                  onClick={() => {
+                    setActionMode("none");
+                    setReason("");
+                  }}
+                >
+                  Batal
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-[#586e75]">
+                Usulan ini akan ditolak dan ditutup tanpa membuat revisi baru.
+              </p>
+              <Textarea
+                placeholder="Alasan penolakan (opsional)"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                rows={2}
+                className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3"
+              />
+              <div className="flex flex-wrap gap-2.5">
+                <Button
+                  className="min-h-11 px-5 rounded-md bg-[#be2523] text-[#fdf6e3] hover:bg-[#be2523]/90"
+                  disabled={isSubmitting}
+                  onClick={handleConfirmDecline}
+                >
+                  {isSubmitting ? (
+                    <>
+                      <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
+                      Menolak...
+                    </>
+                  ) : (
+                    "Ya, Tolak Usulan"
+                  )}
+                </Button>
+                <Button
+                  variant="ghost"
+                  className="min-h-11 px-4 rounded-md"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    setActionMode("none");
+                    setReason("");
+                  }}
                 >
                   Batal
                 </Button>

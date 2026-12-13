@@ -249,7 +249,7 @@ export default function AgenAIPage() {
 
   const handleDecision = async (
     item: AgentApprovalItem,
-    decision: "approve" | "reject",
+    decision: "approve" | "revise" | "reject",
     reason?: string
   ) => {
     if (decidingId !== null) return;
@@ -264,6 +264,7 @@ export default function AgenAIPage() {
           method: "POST",
           body: JSON.stringify({
             decision,
+            request_revision: decision === "revise",
             reason: reason || null,
             proposal_version: version,
             proposal_hash: item.proposal_hash ?? null,
@@ -282,9 +283,12 @@ export default function AgenAIPage() {
           toast.success("Usulan disetujui dan telah dijalankan oleh agen.");
         }
         await refreshWorkspace();
-      } else {
-        toast.info("Penolakan dicatat. Agen telah menyusun revisi baru untuk Anda tinjau.");
+      } else if (decision === "revise") {
+        toast.info("Catatan revisi dicatat. Agen telah menyusun usulan baru untuk Anda tinjau.");
         setApprovalTab("pending");
+      } else {
+        toast.success("Usulan ditolak dan ditutup tanpa revisi.");
+        await refreshWorkspace();
       }
       await loadApprovals();
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
@@ -667,7 +671,8 @@ export default function AgenAIPage() {
                   payload: item.payload?.payload ?? (item.payload as Record<string, unknown>),
                 }}
                 onApprove={() => handleDecision(item, "approve")}
-                onReject={(_, reason) => handleDecision(item, "reject", reason)}
+                onReject={(_, reason) => handleDecision(item, "revise", reason)}
+                onDecline={(_, reason) => handleDecision(item, "reject", reason)}
                 onRetry={(id) => handleRetryExecution(id)}
               />
             ))}

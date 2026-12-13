@@ -587,17 +587,21 @@ def decide_approval(
             detail="Konflik isi proposal (hash tidak cocok). Muat ulang halaman sebelum menyetujui.",
         )
 
-    # 5. Reject decision: require non-empty reason, do NOT execute, loop LangGraph planner for revision
-    if payload.decision == "reject":
+    # 5. Reject / Revise decision: do NOT execute; only loop LangGraph planner when revision is requested
+    if payload.decision in ("reject", "revise"):
+        wants_revision = payload.decision == "revise" or (
+            payload.decision == "reject" and payload.request_revision
+        )
         clean_reason = (payload.reason or "").strip()
-        if not clean_reason:
+        if wants_revision and not clean_reason:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Alasan penolakan wajib diisi agar agen dapat merevisi usulannya.",
+                detail="Alasan revisi wajib diisi agar agen mengetahui penyesuaian yang diinginkan.",
             )
 
+        stored_reason = clean_reason or "Ditolak oleh pemilik usaha tanpa revisi."
         approval.status = "rejected"
-        approval.rejection_reason = clean_reason
+        approval.rejection_reason = stored_reason
         approval.execution_status = "not_started"
         approval.proposal_hash = stored_hash
         if payload.idempotency_key:
@@ -608,6 +612,13 @@ def decide_approval(
             linked_promo.status = "draft"
             linked_promo.updated_at = utc_now()
 
+        if (
+            not wants_revision
+            and approval.action_type == "publish_store"
+            and store.storefront_status == "ready_for_review"
+        ):
+            store.storefront_status = "published" if store.is_published else "draft"
+
         write_audit_event(
             db,
             store_id=store.id,
@@ -615,15 +626,34 @@ def decide_approval(
             event_type="agent_approval_rejected",
             entity_type="agent_approval",
             entity_id=str(approval.id),
-            summary=f"Usulan {approval.action_type} v{approval.proposal_version} ditolak: {clean_reason[:160]}",
+            summary=(
+                f"Usulan {approval.action_type} v{approval.proposal_version} diminta revisi: {stored_reason[:160]}"
+                if wants_revision
+                else f"Usulan {approval.action_type} v{approval.proposal_version} ditolak tanpa revisi: {stored_reason[:160]}"
+            ),
             metadata={
                 "approval_id": approval.id,
                 "proposal_version": approval.proposal_version,
-                "reason": clean_reason,
+                "reason": stored_reason,
+                "request_revision": wants_revision,
                 **({"promo_schedule_id": linked_promo.id} if linked_promo else {}),
             },
         )
         db.commit()
+
+        if not wants_revision:
+            db.refresh(approval)
+            return {
+                "approval_id": approval.id,
+                "run_id": approval.thread_id,
+                "thread_id": approval.thread_id,
+                "status": "rejected",
+                "execution_status": "not_started",
+                "rejection_reason": approval.rejection_reason,
+                "proposal_version": approval.proposal_version,
+                "proposal_hash": approval.proposal_hash,
+                "replayed": False,
+            }
 
         # Loop LangGraph planner to produce a linked revision
         next_version = (approval.proposal_version or 1) + 1
