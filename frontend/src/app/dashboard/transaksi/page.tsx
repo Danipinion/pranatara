@@ -52,6 +52,7 @@ import {
   API_BASE_URL,
   apiFetch,
   getAccessToken,
+  notifyAuthExpired,
   type OrderChannel,
   type OrderRecord,
   type OrderStatus,
@@ -566,6 +567,11 @@ function TransaksiPageContent() {
         method: "GET",
         headers,
       });
+
+      if (res.status === 401) {
+        notifyAuthExpired("Sesi Anda telah berakhir. Silakan masuk kembali.");
+        return;
+      }
 
       if (!res.ok) {
         throw new Error(`Gagal mengekspor CSV (${res.status}).`);

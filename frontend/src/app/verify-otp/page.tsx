@@ -38,6 +38,53 @@ function VerifyOTPContent() {
   const [cooldown, setCooldown] = useState(RESEND_COOLDOWN_SECONDS);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const verifyingRef = useRef(false);
+
+  const resetOtpInputs = (refocusFirst = false) => {
+    setDigits(Array(OTP_LENGTH).fill(""));
+    if (refocusFirst) {
+      setTimeout(() => inputRefs.current[0]?.focus(), 30);
+    }
+  };
+
+  const verifyOtpCode = async (otpCode: string) => {
+    if (verifyingRef.current || !challengeKey) return;
+    setSubmitError(null);
+
+    if (otpCode.length !== OTP_LENGTH) {
+      setSubmitError("Masukkan 6 digit kode OTP secara lengkap.");
+      return;
+    }
+
+    verifyingRef.current = true;
+    setIsVerifying(true);
+    try {
+      const tokens = await apiFetch<TokenResponse>("/api/v1/auth/verify-otp", {
+        method: "POST",
+        body: JSON.stringify({ challenge_id: challengeKey, code: otpCode }),
+      });
+      saveTokens(tokens);
+      resetOtpInputs(false);
+      toast.success("Verifikasi berhasil.");
+
+      try {
+        const me = await apiFetch<UserProfile>("/api/v1/auth/me", {}, true);
+        if (me.role === "merchant" && !me.has_store) {
+          router.push("/onboarding");
+        } else {
+          router.push("/dashboard");
+        }
+      } catch {
+        router.push("/dashboard");
+      }
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : "Kode OTP tidak valid.");
+      resetOtpInputs(true);
+    } finally {
+      setIsVerifying(false);
+      verifyingRef.current = false;
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -86,6 +133,7 @@ function VerifyOTPContent() {
   }, [cooldown]);
 
   const handleChange = (index: number, raw: string) => {
+    if (verifyingRef.current) return;
     const clean = raw.replace(/\D/g, "");
     if (!clean) {
       setDigits((prev) => {
@@ -102,23 +150,29 @@ function VerifyOTPContent() {
         next[index + i] = clean[i];
       }
       setDigits(next);
-      const focusIdx = Math.min(index + clean.length, OTP_LENGTH - 1);
-      inputRefs.current[focusIdx]?.focus();
+      const nextCode = next.join("");
+      if (next.every((d) => d.length === 1)) {
+        void verifyOtpCode(nextCode);
+      } else {
+        const focusIdx = Math.min(index + clean.length, OTP_LENGTH - 1);
+        inputRefs.current[focusIdx]?.focus();
+      }
       return;
     }
 
-    setDigits((prev) => {
-      const next = [...prev];
-      next[index] = clean;
-      return next;
-    });
+    const next = [...digits];
+    next[index] = clean;
+    setDigits(next);
 
-    if (index < OTP_LENGTH - 1) {
+    if (next.every((d) => d.length === 1)) {
+      void verifyOtpCode(next.join(""));
+    } else if (index < OTP_LENGTH - 1) {
       inputRefs.current[index + 1]?.focus();
     }
   };
 
   const handleKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (verifyingRef.current) return;
     if (e.key === "Backspace" && !digits[index] && index > 0) {
       inputRefs.current[index - 1]?.focus();
     }
@@ -132,6 +186,7 @@ function VerifyOTPContent() {
 
   const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
     e.preventDefault();
+    if (verifyingRef.current) return;
     const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, OTP_LENGTH);
     if (!pasted) return;
     const next = Array(OTP_LENGTH).fill("");
@@ -139,45 +194,19 @@ function VerifyOTPContent() {
       next[i] = pasted[i];
     }
     setDigits(next);
-    const focusIdx = Math.min(pasted.length, OTP_LENGTH - 1);
-    inputRefs.current[focusIdx]?.focus();
+    if (pasted.length === OTP_LENGTH) {
+      void verifyOtpCode(next.join(""));
+    } else {
+      const focusIdx = Math.min(pasted.length, OTP_LENGTH - 1);
+      inputRefs.current[focusIdx]?.focus();
+    }
   };
 
   const code = digits.join("");
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmitError(null);
-
-    if (code.length !== OTP_LENGTH) {
-      setSubmitError("Masukkan 6 digit kode OTP secara lengkap.");
-      return;
-    }
-
-    setIsVerifying(true);
-    try {
-      const tokens = await apiFetch<TokenResponse>("/api/v1/auth/verify-otp", {
-        method: "POST",
-        body: JSON.stringify({ challenge_id: challengeKey, code }),
-      });
-      saveTokens(tokens);
-      toast.success("Verifikasi berhasil.");
-
-      try {
-        const me = await apiFetch<UserProfile>("/api/v1/auth/me", {}, true);
-        if (me.role === "merchant" && !me.has_store) {
-          router.push("/onboarding");
-        } else {
-          router.push("/dashboard");
-        }
-      } catch {
-        router.push("/dashboard");
-      }
-    } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : "Kode OTP tidak valid.");
-    } finally {
-      setIsVerifying(false);
-    }
+    await verifyOtpCode(code);
   };
 
   const handleResend = async () => {
@@ -297,6 +326,7 @@ function VerifyOTPContent() {
               maxLength={1}
               value={digit}
               placeholder="0"
+              disabled={isVerifying}
               aria-label={`Digit OTP ke-${index + 1}`}
               onChange={(e) => handleChange(index, e.target.value)}
               onKeyDown={(e) => handleKeyDown(index, e)}
