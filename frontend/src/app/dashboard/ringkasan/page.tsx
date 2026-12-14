@@ -153,9 +153,11 @@ function formatEventLabel(eventType: string): string {
     order_created: "Transaksi Dicatat",
     order_status_updated: "Status Transaksi Diubah",
     order_cancelled: "Transaksi Dibatalkan",
+    storefront_published_direct: "Toko Diterbitkan Langsung",
     promo_created: "Jadwal Promo Dibuat",
     promo_updated: "Jadwal Promo Diubah",
-    promo_approval_requested: "Promo Diajukan ke Agen",
+    promo_published_direct: "Promo Diterbitkan Langsung",
+    promo_approval_requested: "Promo Didiskusikan ke Agen",
     product_variant_created: "Varian Produk Ditambah",
     product_variant_updated: "Varian Produk Diubah",
   };

@@ -144,6 +144,7 @@ export default function TokoWebPage() {
 
   // Save / Publish / Rollback
   const [savingDraft, setSavingDraft] = useState(false);
+  const [publishingDirect, setPublishingDirect] = useState(false);
   const [proposingPublish, setProposingPublish] = useState(false);
   const [proposalCreatedId, setProposalCreatedId] = useState<number | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
@@ -445,8 +446,39 @@ export default function TokoWebPage() {
     }
   };
 
+  const handlePublishDirect = async () => {
+    if (publishingDirect || proposingPublish || savingDraft) return;
+    setPublishingDirect(true);
+    try {
+      if (isDirty) {
+        const saved = await handleSaveDraft();
+        if (!saved) {
+          setPublishingDirect(false);
+          return;
+        }
+      }
+      const updated = await apiFetch<StorefrontState>(
+        "/api/v1/stores/me/storefront/publish",
+        { method: "POST" },
+        true
+      );
+      setStorefront(updated);
+      if (store) {
+        hydrateCms(updated, store.name, store.sector, store.description);
+      }
+      setProposalCreatedId(null);
+      await refreshWorkspace();
+      window.dispatchEvent(new Event("pranatara:refresh-shell"));
+      toast.success(`Toko web langsung tayang di /toko/${updated.slug}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menerbitkan toko web.");
+    } finally {
+      setPublishingDirect(false);
+    }
+  };
+
   const handleProposePublish = async () => {
-    if (proposingPublish) return;
+    if (proposingPublish || publishingDirect || savingDraft) return;
     setProposingPublish(true);
     try {
       if (isDirty) {
@@ -463,12 +495,12 @@ export default function TokoWebPage() {
       );
       setProposalCreatedId(resp.approval_id ?? resp.id ?? null);
       toast.success(
-        "Usulan publikasi toko berhasil dibuat. Tinjau dan setujui di halaman Persetujuan Agen."
+        "Draf tampilan dikirim ke ruang Agen AI untuk ditinjau dan didiskusikan sebelum tayang."
       );
       await loadStorefront();
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal mengajukan publikasi toko.");
+      toast.error(err instanceof Error ? err.message : "Gagal mengirim draf ke Agen AI.");
     } finally {
       setProposingPublish(false);
     }
@@ -559,12 +591,12 @@ export default function TokoWebPage() {
     <div className="space-y-6">
       {/* Studio Top Bar */}
       <section className="rounded-xl border border-[#dcd4be] bg-[#fefbf3] p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="space-y-1.5">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+          <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg sm:text-xl font-bold text-[#073642] flex items-center gap-2">
-                <Store className="h-5 w-5 text-[#b54012]" />
-                Editor Visual Toko Web
+                <Store className="h-5 w-5 text-[#b54012] shrink-0" />
+                <span>Editor Visual Toko Web</span>
               </h1>
               <Badge variant="outline" className={`rounded-md text-xs ${badge.style}`}>
                 {badge.label}
@@ -578,18 +610,18 @@ export default function TokoWebPage() {
                 </Badge>
               )}
             </div>
-            <p className="text-xs text-[#586e75]">
+            <p className="text-xs text-[#586e75] leading-relaxed">
               Rancang tampilan toko langsung di canvas bersama AI atau secara manual. Pratinjau di sini identik dengan halaman publik{" "}
               <span className="font-mono font-medium text-[#073642]">{publicHref}</span>.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               type="button"
               variant="outline"
               onClick={handleCopyPublicLink}
-              className="min-h-10 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3"
+              className="min-h-10 whitespace-nowrap rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3.5"
             >
               {copiedLink ? (
                 <>
@@ -609,19 +641,31 @@ export default function TokoWebPage() {
                 href={publicHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-10 items-center gap-1.5 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 text-xs font-medium text-[#073642] hover:bg-[#eee8d5]"
+                className="inline-flex min-h-10 whitespace-nowrap items-center gap-1.5 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3.5 text-xs font-medium text-[#073642] hover:bg-[#eee8d5]"
               >
                 Buka Toko
                 <ExternalLink className="h-3.5 w-3.5" />
               </a>
             )}
+          </div>
+        </div>
 
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-[#dcd4be] pt-3.5">
+          <p className="text-xs text-[#586e75]">
+            {isDirty
+              ? "Ada perubahan draf yang belum disimpan."
+              : storefront.is_published
+                ? "Toko web sudah aktif dan dapat diakses pelanggan."
+                : "Simpan draf atau langsung terbitkan toko saat tampilan sudah sesuai."}
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
             <Button
               type="button"
               variant="outline"
-              disabled={savingDraft || proposingPublish}
+              disabled={savingDraft || proposingPublish || publishingDirect}
               onClick={() => handleSaveDraft()}
-              className="min-h-10 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3.5"
+              className="min-h-10 whitespace-nowrap rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3.5"
             >
               {savingDraft ? (
                 <>
@@ -638,19 +682,39 @@ export default function TokoWebPage() {
 
             <Button
               type="button"
-              disabled={proposingPublish || savingDraft}
+              variant="outline"
+              disabled={proposingPublish || publishingDirect || savingDraft}
               onClick={handleProposePublish}
-              className="min-h-10 rounded-md bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90 text-xs px-4"
+              className="min-h-10 whitespace-nowrap rounded-md border-[#073642]/30 bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3.5"
             >
               {proposingPublish ? (
                 <>
+                  <Spinner size="sm" className="mr-1.5" />
+                  Mengirim...
+                </>
+              ) : (
+                <>
+                  <Sparkles className="h-3.5 w-3.5 mr-1.5 text-[#b54012]" />
+                  Diskusi dengan Agen
+                </>
+              )}
+            </Button>
+
+            <Button
+              type="button"
+              disabled={publishingDirect || proposingPublish || savingDraft}
+              onClick={handlePublishDirect}
+              className="min-h-10 whitespace-nowrap rounded-md bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90 text-xs px-4"
+            >
+              {publishingDirect ? (
+                <>
                   <Spinner size="sm" className="mr-1.5 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
-                  Mengajukan...
+                  Menerbitkan...
                 </>
               ) : (
                 <>
                   <Send className="h-3.5 w-3.5 mr-1.5" />
-                  Ajukan Publikasi
+                  Terbitkan Langsung
                 </>
               )}
             </Button>
@@ -681,14 +745,14 @@ export default function TokoWebPage() {
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-[#1b6e68] shrink-0" />
               <span>
-                Usulan publikasi (#{proposalCreatedId}) sudah dikirim ke antrean persetujuan agen.
+                Draf tampilan (#{proposalCreatedId}) sudah dikirim ke ruang Agen AI untuk ditinjau bersama.
               </span>
             </div>
             <Link
               href="/dashboard/agen"
               className="inline-flex items-center gap-1 font-semibold text-[#1b6e68] hover:underline shrink-0"
             >
-              Buka Persetujuan Agen
+              Buka Agen AI
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -923,7 +987,7 @@ export default function TokoWebPage() {
           <Alert
             variant="info"
             title="Belum ada versi yang dipublikasikan"
-            description="Setelah Anda mengajukan publikasi dan menyetujuinya di halaman Persetujuan Agen, riwayat versi toko akan tercatat di sini."
+            description="Setelah Anda menerbitkan toko web (baik langsung maupun lewat diskusi dengan Agen AI), riwayat versi toko akan tercatat di sini."
           />
         )}
       </section>

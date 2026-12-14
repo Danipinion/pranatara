@@ -7,11 +7,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
+from app.agent.tools import execute_multichannel_promo, sync_missing_agent_promos_for_store
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AgentApproval, AuditEvent, Product, PromoSchedule, Store, User, utc_now
 from app.schemas.promos import (
     PromoApprovalRequestResponse,
+    PromoDirectPublishResponse,
     PromoScheduleCreate,
     PromoScheduleResponse,
     PromoScheduleUpdate,
@@ -124,6 +126,7 @@ def list_promos(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    sync_missing_agent_promos_for_store(db, store.id)
     q = (
         db.query(PromoSchedule)
         .options(joinedload(PromoSchedule.product))
@@ -392,11 +395,11 @@ def request_promo_approval(
             f"untuk {channel_label} akan disiapkan tanpa mengirim pesan otomatis."
         )
 
-    summary = f"Ajukan promo '{promo.title}' via {channel_label} (jadwal {scheduled_wib_str})"
+    summary = f"Diskusi tinjauan promo '{promo.title}' via {channel_label} (jadwal {scheduled_wib_str})"
     reasoning = (
-        f"Jadwal promo dibuat oleh pemilik toko dengan diskon {promo.discount_pct}% "
+        f"Jadwal promo disiapkan oleh pemilik toko dengan diskon {promo.discount_pct}% "
         f"(dalam batas maksimum toko {store.max_discount_pct}%). "
-        f"Memerlukan persetujuan eksplisit sebelum menerapkan harga promo atau menerbitkan konten."
+        f"Dikirim ke ruang Agen AI untuk ditinjau, dipoles, atau direvisi sebelum Anda setujui."
     )
 
     proposal_payload: dict[str, Any] = {
@@ -446,7 +449,7 @@ def request_promo_approval(
         event_type="promo_approval_requested",
         entity_type="promo_schedule",
         entity_id=str(promo.id),
-        summary=f"Mengajukan persetujuan jadwal promo '{promo.title}' ({channel_label})",
+        summary=f"Mengirim jadwal promo '{promo.title}' ({channel_label}) untuk diskusi dengan Agen AI",
         metadata={
             "promo_id": promo.id,
             "approval_id": approval.id,
@@ -469,4 +472,105 @@ def request_promo_approval(
         proposal_hash=approval.proposal_hash or proposal_hash,
         expires_at=approval.expires_at or expires_at,
         payload=approval.payload,
+    )
+
+
+@router.post("/{promo_id}/publish", response_model=PromoDirectPublishResponse)
+def publish_promo_direct(
+    promo_id: int,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    promo = (
+        db.query(PromoSchedule)
+        .options(joinedload(PromoSchedule.product))
+        .filter(PromoSchedule.id == promo_id, PromoSchedule.store_id == store.id)
+        .first()
+    )
+    if not promo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Jadwal promo tidak ditemukan.",
+        )
+
+    if promo.status in ("published", "cancelled"):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Jadwal promo berstatus '{promo.status}' tidak dapat diterbitkan lagi.",
+        )
+
+    _validate_discount(store, promo.discount_pct)
+
+    product = promo.product
+    promo_price = _compute_promo_price(product, promo.discount_pct)
+    channel_label = CHANNEL_LABELS.get(promo.channel, promo.channel)
+
+    caption = (promo.caption or "").strip()
+    if not caption:
+        if product and promo_price is not None and promo.discount_pct > 0:
+            caption = (
+                f"Promo Spesial {store.name}! {promo.title} untuk {product.name}, "
+                f"hemat {promo.discount_pct}% menjadi Rp{promo_price:,} (dari Rp{product.price:,}). "
+                f"Segera pesan sebelum stok habis!"
+            ).replace(",", ".")
+        else:
+            caption = f"Promo Spesial {store.name}: {promo.title}! Yuk cek katalog kami sekarang."
+
+    result = execute_multichannel_promo(
+        db=db,
+        store_id=store.id,
+        payload={
+            "promo_schedule_id": promo.id,
+            "product_id": promo.product_id,
+            "promo_price": promo_price,
+            "discount_pct": promo.discount_pct,
+            "channel": promo.channel,
+            "title": promo.title,
+            "caption": caption,
+        },
+    )
+
+    if not result.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(result.get("error") or "Promosi belum dapat diterbitkan saat ini."),
+        )
+
+    now = utc_now()
+    promo.caption = str(result.get("share_text") or caption)
+    promo.status = "published"
+    promo.updated_at = now
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="promo_published_direct",
+        entity_type="promo_schedule",
+        entity_id=str(promo.id),
+        summary=f"Menerbitkan promo '{promo.title}' secara langsung via {channel_label}",
+        metadata={
+            "promo_id": promo.id,
+            "channel": promo.channel,
+            "discount_pct": promo.discount_pct,
+            "promo_price": promo_price,
+            "external_sent": bool(result.get("external_sent")),
+        },
+    )
+    db.commit()
+    db.refresh(promo)
+
+    msg = (
+        f"Promo '{promo.title}' berhasil dikirim langsung ke Telegram."
+        if promo.channel == "telegram"
+        else f"Promo '{promo.title}' aktif dan teks {channel_label} siap dibagikan."
+    )
+    return PromoDirectPublishResponse(
+        promo=_serialize_promo(promo),
+        delivery_mode=str(result.get("delivery_mode") or "manual_share_draft"),
+        external_sent=bool(result.get("external_sent")),
+        share_text=result.get("share_text"),
+        wa_me_url=result.get("wa_me_url"),
+        message=msg,
     )

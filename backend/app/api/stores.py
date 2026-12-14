@@ -11,6 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
 
+from app.agent.tools import execute_publish_store
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import (
@@ -638,6 +639,46 @@ def ai_assist_storefront_design(
         changed_sections=changed_sections,
         source="ai" if source == "ai" else "smart_preset",
     )
+
+
+@router.post("/me/storefront/publish", response_model=StorefrontStateResponse)
+def publish_my_storefront_direct(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    draft_config = _effective_draft_config(store)
+    draft_config["template_type"] = store.sector
+
+    result = execute_publish_store(
+        db=db,
+        store_id=store.id,
+        theme_config=draft_config,
+        actor_user_id=user.id,
+    )
+    if not result.get("ok"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(result.get("error") or "Toko belum dapat diterbitkan saat ini."),
+        )
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="storefront_published_direct",
+        entity_type="store",
+        entity_id=str(store.id),
+        summary=f"Menerbitkan tampilan toko '{store.name}' secara langsung (Versi #{result.get('version_number')})",
+        metadata={
+            "slug": store.slug,
+            "version_number": result.get("version_number"),
+            "direct_publish": True,
+        },
+    )
+    db.commit()
+    db.refresh(store)
+    return _build_storefront_state(store, db)
 
 
 @router.post("/me/storefront/publish-proposal", response_model=PublishProposalResponse, status_code=status.HTTP_201_CREATED)
