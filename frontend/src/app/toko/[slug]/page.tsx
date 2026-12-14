@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Store as StoreIcon } from "lucide-react";
 import { toast } from "sonner";
+import { BuyerOrderHistoryDialog } from "@/components/storefront/BuyerOrderHistoryDialog";
 import { ProductDetailDialog } from "@/components/storefront/ProductDetailDialog";
 import { StoreAssistantWidget } from "@/components/storefront/StoreAssistantWidget";
 import { StoreCartDialog } from "@/components/storefront/StoreCartDialog";
 import { StorefrontRenderer } from "@/components/storefront/StorefrontRenderer";
+import { type StoredBuyerOrder, loadBuyerOrders } from "@/components/storefront/buyer-orders";
 import { normalizeCmsConfig } from "@/components/storefront/storefront-cms";
 import {
   type CartLineItem,
@@ -37,6 +39,8 @@ export default function PublicStorefrontPage() {
   const [cartItems, setCartItems] = useState<CartLineItem[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [orderHistoryOpen, setOrderHistoryOpen] = useState(false);
+  const [savedOrders, setSavedOrders] = useState<StoredBuyerOrder[]>([]);
 
   const loadStorefront = useCallback(async () => {
     if (!slug) {
@@ -72,6 +76,7 @@ export default function PublicStorefrontPage() {
 
   useEffect(() => {
     if (!slug) return;
+    setSavedOrders(loadBuyerOrders(slug));
     try {
       const raw = window.localStorage.getItem(`pranatara_cart_${slug}`);
       if (raw) {
@@ -240,7 +245,9 @@ export default function PublicStorefrontPage() {
         mode="public"
         cartCount={cartCount}
         cartTotal={cartTotal}
+        savedOrdersCount={savedOrders.length}
         onOpenCart={() => setCartOpen(true)}
+        onOpenOrderHistory={() => setOrderHistoryOpen(true)}
         onOpenChat={() => setChatOpen(true)}
         onSelectProduct={setSelectedProduct}
         onQuickAdd={handleQuickAdd}
@@ -264,6 +271,18 @@ export default function PublicStorefrontPage() {
         onRemoveItem={handleRemoveCartItem}
         onClearCart={() => setCartItems([])}
         onOrderCreated={loadStorefront}
+        onOrderHistoryChange={setSavedOrders}
+        onOpenOrderHistory={() => setOrderHistoryOpen(true)}
+      />
+
+      <BuyerOrderHistoryDialog
+        open={orderHistoryOpen}
+        onOpenChange={setOrderHistoryOpen}
+        store={store}
+        primaryColor={cmsConfig.primary_color}
+        orders={savedOrders}
+        onOrdersChange={setSavedOrders}
+        onStoreOrdersSynced={loadStorefront}
       />
 
       <StoreAssistantWidget

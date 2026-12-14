@@ -284,6 +284,10 @@ export interface OrderRecord {
   customer_name: string | null;
   note: string | null;
   gross_total: number;
+  payment_method?: string | null;
+  payment_provider?: string | null;
+  external_payment_id?: string | null;
+  paid_at?: string | null;
   created_by_user_id?: number | null;
   items: OrderItemSnapshot[];
   created_at: string;
@@ -428,8 +432,16 @@ export interface TelegramIntegrationState {
   source?: string | null;
 }
 
+export interface DoitQrisIntegrationState {
+  connected: boolean;
+  enabled_for_store: boolean;
+  environment: string | null;
+  detail: string;
+}
+
 export interface IntegrationsState {
   telegram: TelegramIntegrationState;
+  qris: DoitQrisIntegrationState;
 }
 
 export interface SessionItem {
@@ -707,14 +719,46 @@ export interface PublicOrderItemSummary {
   subtotal: number;
 }
 
+export interface PublicQrisPaymentInfo {
+  payment_id: string;
+  status: string;
+  qr_content: string | null;
+  hosted_url: string | null;
+  expires_at: string | null;
+  fee_amount: number;
+  total_amount: number;
+  environment: string;
+  store_routing: string;
+}
+
 export interface PublicOrderCreateResult {
   order_id: number;
   order_number: string;
   status: string;
   gross_total: number;
+  payment_method?: string | null;
   items: PublicOrderItemSummary[];
+  qris?: PublicQrisPaymentInfo | null;
   whatsapp_url: string | null;
   created_at: string;
+}
+
+export interface PublicOrderStatusResult {
+  order_id: number;
+  order_number: string;
+  status: string;
+  gross_total: number;
+  payment_method?: string | null;
+  customer_name?: string | null;
+  items: PublicOrderItemSummary[];
+  qris?: PublicQrisPaymentInfo | null;
+  whatsapp_url: string | null;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export interface PublicOrdersBatchStatusResult {
+  orders: PublicOrderStatusResult[];
 }
 
 export interface PublicStoreChatMessage {

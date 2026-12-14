@@ -57,6 +57,10 @@ class OrderResponse(BaseModel):
     customer_name: str | None
     note: str | None
     gross_total: int
+    payment_method: str | None = None
+    payment_provider: str | None = None
+    external_payment_id: str | None = None
+    paid_at: datetime | None = None
     created_by_user_id: int | None
     created_at: datetime
     updated_at: datetime

@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Package,
   Plus,
+  Receipt,
   Search,
   Shield,
   ShieldCheck,
@@ -82,7 +83,9 @@ export interface StorefrontRendererProps {
   onSelectSection?: (section: SectionId) => void;
   cartCount?: number;
   cartTotal?: number;
+  savedOrdersCount?: number;
   onOpenCart?: () => void;
+  onOpenOrderHistory?: () => void;
   onOpenChat?: () => void;
   onSelectProduct?: (product: PublicProductItem) => void;
   onQuickAdd?: (product: PublicProductItem) => void;
@@ -99,7 +102,9 @@ export function StorefrontRenderer({
   onSelectSection,
   cartCount = 0,
   cartTotal = 0,
+  savedOrdersCount = 0,
   onOpenCart,
+  onOpenOrderHistory,
   onOpenChat,
   onSelectProduct,
   onQuickAdd,
@@ -378,6 +383,29 @@ export function StorefrontRenderer({
         )}
 
         <div className="flex items-center gap-2">
+          {!isPreview && (
+            <button
+              type="button"
+              onClick={() => onOpenOrderHistory?.()}
+              className={`inline-flex min-h-10 items-center gap-1.5 ${radiusControl} border px-3 text-xs font-medium transition-opacity hover:opacity-85`}
+              style={{
+                borderColor: config.border_color,
+                backgroundColor: config.background_color,
+                color: config.text_color,
+              }}
+            >
+              <Receipt className="h-4 w-4" />
+              <span className="hidden sm:inline">Pesanan Saya</span>
+              {savedOrdersCount > 0 && (
+                <span
+                  className="inline-flex min-w-5 items-center justify-center rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums"
+                  style={{ backgroundColor: accentColor, color: accentText }}
+                >
+                  {savedOrdersCount}
+                </span>
+              )}
+            </button>
+          )}
           {!isMobilePreview && (
             <button
               type="button"

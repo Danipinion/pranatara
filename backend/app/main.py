@@ -9,6 +9,7 @@ from app.api.auth import router as auth_router
 from app.api.dashboard import router as dashboard_router
 from app.api.integrations import router as integrations_router
 from app.api.orders import analytics_router, router as orders_router
+from app.api.payments import router as payments_router
 from app.api.products import router as products_router
 from app.api.promos import router as promos_router
 from app.api.stores import router as stores_router
@@ -53,6 +54,14 @@ POSTGRES_SAFE_MIGRATIONS = [
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS execution_result JSON",
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120)",
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
+    # Orders QRIS payment metadata
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(80)",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_provider VARCHAR(40)",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_id VARCHAR(120)",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_qr_content TEXT",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_hosted_url VARCHAR(500)",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_expires_at TIMESTAMPTZ",
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",
 ]
 
 
@@ -109,6 +118,7 @@ app.include_router(analytics_router)
 app.include_router(promos_router)
 app.include_router(dashboard_router)
 app.include_router(integrations_router)
+app.include_router(payments_router)
 app.include_router(agent_router)
 
 

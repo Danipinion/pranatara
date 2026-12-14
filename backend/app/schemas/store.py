@@ -266,14 +266,46 @@ class PublicOrderItemSummary(BaseModel):
     subtotal: int
 
 
+class PublicQrisPaymentInfo(BaseModel):
+    payment_id: str
+    status: str
+    qr_content: str | None = None
+    hosted_url: str | None = None
+    expires_at: datetime | None = None
+    fee_amount: int = 0
+    total_amount: int = 0
+    environment: str = "sandbox"
+    store_routing: str = "env"
+
+
 class PublicOrderCreateResponse(BaseModel):
     order_id: int
     order_number: str
     status: str
     gross_total: int
+    payment_method: str | None = None
     items: list[PublicOrderItemSummary]
+    qris: PublicQrisPaymentInfo | None = None
     whatsapp_url: str | None = None
     created_at: datetime
+
+
+class PublicOrderStatusResponse(BaseModel):
+    order_id: int
+    order_number: str
+    status: str
+    gross_total: int
+    payment_method: str | None = None
+    customer_name: str | None = None
+    items: list[PublicOrderItemSummary] = Field(default_factory=list)
+    qris: PublicQrisPaymentInfo | None = None
+    whatsapp_url: str | None = None
+    paid_at: datetime | None = None
+    created_at: datetime
+
+
+class PublicOrdersBatchStatusResponse(BaseModel):
+    orders: list[PublicOrderStatusResponse] = Field(default_factory=list)
 
 
 class PublicStoreChatMessage(BaseModel):

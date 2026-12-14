@@ -1,7 +1,3 @@
-import base64
-import hashlib
-import hmac
-import secrets
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,10 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.crypto import decrypt_integration_token, encrypt_integration_token
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AuditEvent, IntegrationConnection, Store, User
 from app.schemas.integrations import (
+    DoitQrisIntegrationStatus,
+    DoitQrisTestResponse,
+    DoitQrisToggleRequest,
     IntegrationsOverviewResponse,
     TelegramConnectRequest,
     TelegramDetectChannelRequest,
@@ -23,67 +23,13 @@ from app.schemas.integrations import (
     TelegramIntegrationStatus,
     TelegramTestResponse,
 )
+from app.services.doit_payment import (
+    get_platform_doit_credentials,
+    test_platform_doit_connection,
+)
 from app.services.telegram import is_valid_telegram_env_config
 
 router = APIRouter(prefix="/api/v1/integrations", tags=["Integrations"])
-
-_TOKEN_PREFIX = "v1:"
-
-
-def _derive_key_material(secret: str) -> tuple[bytes, bytes]:
-    enc_key = hashlib.sha256(f"pranatara-enc:{secret}".encode("utf-8")).digest()
-    mac_key = hashlib.sha256(f"pranatara-mac:{secret}".encode("utf-8")).digest()
-    return enc_key, mac_key
-
-
-def _keystream(enc_key: bytes, nonce: bytes, length: int) -> bytes:
-    out = bytearray()
-    counter = 0
-    while len(out) < length:
-        block = hashlib.sha256(enc_key + nonce + counter.to_bytes(4, "big")).digest()
-        out.extend(block)
-        counter += 1
-    return bytes(out[:length])
-
-
-def encrypt_integration_token(plain_token: str) -> str:
-    """Encrypt an integration secret using an authenticated SHA-256 keystream."""
-    enc_key, mac_key = _derive_key_material(settings.JWT_SECRET)
-    nonce = secrets.token_bytes(16)
-    plaintext = plain_token.encode("utf-8")
-    stream = _keystream(enc_key, nonce, len(plaintext))
-    ciphertext = bytes(a ^ b for a, b in zip(plaintext, stream))
-    tag = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
-    blob = base64.urlsafe_b64encode(nonce + tag + ciphertext).decode("ascii")
-    return f"{_TOKEN_PREFIX}{blob}"
-
-
-def decrypt_integration_token(encrypted_token: str) -> str:
-    """Decrypt a stored integration token. Never log the return value."""
-    if not encrypted_token:
-        return ""
-    if not encrypted_token.startswith(_TOKEN_PREFIX):
-        # Fallback if a legacy base64-encoded value exists
-        try:
-            return base64.urlsafe_b64decode(encrypted_token.encode("ascii")).decode("utf-8")
-        except Exception as exc:
-            raise ValueError("Format token terenkripsi tidak valid.") from exc
-
-    raw = base64.urlsafe_b64decode(encrypted_token[len(_TOKEN_PREFIX) :].encode("ascii"))
-    if len(raw) < 48:
-        raise ValueError("Data token terenkripsi rusak.")
-    nonce = raw[:16]
-    tag = raw[16:48]
-    ciphertext = raw[48:]
-
-    enc_key, mac_key = _derive_key_material(settings.JWT_SECRET)
-    expected_tag = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
-    if not hmac.compare_digest(tag, expected_tag):
-        raise ValueError("Verifikasi integritas token gagal.")
-
-    stream = _keystream(enc_key, nonce, len(ciphertext))
-    plaintext = bytes(a ^ b for a, b in zip(ciphertext, stream))
-    return plaintext.decode("utf-8")
 
 
 def _get_merchant_store(user: User, db: Session) -> Store:
@@ -212,13 +158,37 @@ def _build_telegram_status(store: Store, db: Session) -> TelegramIntegrationStat
     )
 
 
+def _build_qris_status(store: Store) -> DoitQrisIntegrationStatus:
+    creds = get_platform_doit_credentials()
+    enabled_for_store = any("qris" in str(p).lower() for p in (store.ai_payment_methods or []))
+    if creds is None:
+        return DoitQrisIntegrationStatus(
+            connected=False,
+            enabled_for_store=enabled_for_store,
+            environment=None,
+            detail="Layanan pembayaran QRIS platform belum diaktifkan di server.",
+        )
+
+    return DoitQrisIntegrationStatus(
+        connected=True,
+        enabled_for_store=enabled_for_store,
+        environment=creds.environment,
+        detail=(
+            "Pembayaran QRIS terpusat siap dipakai dan dipisahkan otomatis per nomor pesanan toko Anda."
+        ),
+    )
+
+
 @router.get("", response_model=IntegrationsOverviewResponse)
 def get_integrations_overview(
     user: User = Depends(require_merchant),
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
-    return IntegrationsOverviewResponse(telegram=_build_telegram_status(store, db))
+    return IntegrationsOverviewResponse(
+        telegram=_build_telegram_status(store, db),
+        qris=_build_qris_status(store),
+    )
 
 
 @router.post("/telegram/detect-channel", response_model=TelegramDetectChannelResponse)
@@ -333,6 +303,11 @@ def connect_telegram(
     conn.encrypted_token = encrypted
     conn.last_verified_at = now
     conn.updated_at = now
+
+    current_payments = list(store.ai_payment_methods or [])
+    if not any("qris" in str(p).lower() for p in current_payments):
+        current_payments.append("QRIS")
+        store.ai_payment_methods = current_payments
 
     _record_audit(
         db,
@@ -495,4 +470,72 @@ def disconnect_telegram(
     return TelegramDisconnectResponse(
         disconnected=True,
         message="Koneksi Telegram berhasil diputuskan.",
+    )
+
+
+@router.post("/qris/toggle", response_model=DoitQrisIntegrationStatus)
+def toggle_store_qris(
+    payload: DoitQrisToggleRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    creds = get_platform_doit_credentials()
+    if payload.enabled and creds is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pembayaran QRIS belum diaktifkan pada server platform.",
+        )
+
+    current_methods = [str(p).strip() for p in (store.ai_payment_methods or []) if str(p).strip()]
+    has_qris = any("qris" in m.lower() for m in current_methods)
+
+    if payload.enabled and not has_qris:
+        current_methods.append("QRIS")
+        store.ai_payment_methods = current_methods
+    elif not payload.enabled and has_qris:
+        store.ai_payment_methods = [m for m in current_methods if "qris" not in m.lower()]
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="store_updated",
+        summary=(
+            f"Mengaktifkan pembayaran QRIS otomatis di toko {store.name}"
+            if payload.enabled
+            else f"Menonaktifkan pembayaran QRIS di toko {store.name}"
+        ),
+        metadata={"provider": "doit_qris", "enabled_for_store": payload.enabled},
+    )
+    db.commit()
+    db.refresh(store)
+    return _build_qris_status(store)
+
+
+@router.post("/qris/test", response_model=DoitQrisTestResponse)
+def test_qris_connection(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    ok, qris_enabled, env_name, detail = test_platform_doit_connection()
+    now = datetime.now(timezone.utc)
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="integration_tested",
+        summary="Uji koneksi pembayaran QRIS platform berhasil",
+        metadata={"provider": "doit_qris", "environment": env_name, "qris_enabled": qris_enabled},
+    )
+    db.commit()
+
+    return DoitQrisTestResponse(
+        ok=ok,
+        qris_enabled=qris_enabled,
+        environment=env_name,
+        detail=detail,
+        verified_at=now,
     )

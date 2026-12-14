@@ -26,14 +26,18 @@ from app.models.models import (
     StorefrontVersion,
     User,
     default_notification_prefs,
+    utc_now,
 )
 from app.schemas.store import (
     OnboardingRequest,
     PublicOrderCreateRequest,
     PublicOrderCreateResponse,
     PublicOrderItemSummary,
+    PublicOrdersBatchStatusResponse,
+    PublicOrderStatusResponse,
     PublicProductResponse,
     PublicProductVariantResponse,
+    PublicQrisPaymentInfo,
     PublicStoreChatRequest,
     PublicStoreChatResponse,
     PublicStorefrontResponse,
@@ -48,6 +52,12 @@ from app.schemas.store import (
     StorefrontVersionResponse,
     StoreResponse,
     StoreUpdateRequest,
+)
+from app.services.doit_payment import (
+    create_doit_qris_payment,
+    get_platform_doit_credentials,
+    mark_order_qris_paid,
+    sync_doit_payment_status,
 )
 from app.services.storage import (
     delete_minio_object_by_url,
@@ -875,6 +885,104 @@ def _serialize_public_product(product: Product) -> PublicProductResponse:
     )
 
 
+def _build_public_order_whatsapp_url(
+    store: Store,
+    *,
+    order_number: str,
+    customer_name: str | None,
+    gross_total: int,
+    summary_items: list[PublicOrderItemSummary],
+    payment_method: str | None = None,
+    delivery_option: str | None = None,
+    delivery_address: str | None = None,
+    note: str | None = None,
+) -> str | None:
+    wa_digits = _normalize_whatsapp_digits(store.whatsapp_number)
+    if not wa_digits:
+        return None
+    item_lines = "\n".join(
+        f"- {it.product_name}"
+        + (f" ({it.variant_name})" if it.variant_name else "")
+        + f" x{it.quantity} = Rp{it.subtotal:,}".replace(",", ".")
+        for it in summary_items
+    )
+    total_formatted = f"Rp{gross_total:,}".replace(",", ".")
+    wa_lines = [
+        f"Halo {store.name}, saya membuat pesanan di toko web:",
+        f"Nomor Pesanan: {order_number}",
+        f"Nama: {customer_name or '-'}",
+        "",
+        "Rincian Pesanan:",
+        item_lines,
+        f"Total: {total_formatted}",
+    ]
+    if payment_method:
+        wa_lines.append(f"Pembayaran: {payment_method}")
+    if delivery_option:
+        wa_lines.append(f"Layanan: {delivery_option}")
+    if delivery_address:
+        wa_lines.append(f"Alamat: {delivery_address}")
+    if note:
+        wa_lines.append(f"Catatan: {note}")
+    return f"https://wa.me/{wa_digits}?text={quote('\n'.join(wa_lines))}"
+
+
+def _serialize_public_order_status(store: Store, order: Order) -> PublicOrderStatusResponse:
+    summary_items = [
+        PublicOrderItemSummary(
+            product_id=it.product_id,
+            variant_id=it.variant_id,
+            product_name=it.product_name_snapshot,
+            variant_name=it.variant_name_snapshot,
+            unit_price=it.unit_price_snapshot,
+            quantity=it.quantity,
+            subtotal=it.subtotal,
+        )
+        for it in (order.items or [])
+    ]
+    qris_info: PublicQrisPaymentInfo | None = None
+    if order.payment_provider == "doit_qris" and order.external_payment_id:
+        creds = get_platform_doit_credentials()
+        env_name = (
+            creds.environment
+            if creds
+            else ("live" if order.external_payment_id.startswith("pay_live") else "sandbox")
+        )
+        qris_info = PublicQrisPaymentInfo(
+            payment_id=order.external_payment_id,
+            status="paid" if order.status in ("paid", "completed") else order.status,
+            qr_content=order.payment_qr_content,
+            hosted_url=order.payment_hosted_url,
+            expires_at=order.payment_expires_at,
+            fee_amount=0,
+            total_amount=order.gross_total,
+            environment=env_name,
+            store_routing="doit_qris",
+        )
+
+    whatsapp_url = _build_public_order_whatsapp_url(
+        store,
+        order_number=order.order_number,
+        customer_name=order.customer_name,
+        gross_total=order.gross_total,
+        summary_items=summary_items,
+        payment_method=order.payment_method,
+    )
+    return PublicOrderStatusResponse(
+        order_id=order.id,
+        order_number=order.order_number,
+        status=order.status,
+        gross_total=order.gross_total,
+        payment_method=order.payment_method,
+        customer_name=order.customer_name,
+        items=summary_items,
+        qris=qris_info,
+        whatsapp_url=whatsapp_url,
+        paid_at=order.paid_at,
+        created_at=order.created_at,
+    )
+
+
 @router.get("/public/{slug}", response_model=PublicStorefrontResponse)
 def get_public_store(slug: str, db: Session = Depends(get_db)):
     store = _get_published_store_or_404(slug, db)
@@ -1005,6 +1113,9 @@ def create_public_store_order(
         note_parts.append(f"Catatan: {payload.note.strip()}")
     combined_note = " | ".join(note_parts) if note_parts else None
 
+    clean_payment_method = payload.payment_method.strip() if payload.payment_method and payload.payment_method.strip() else None
+    is_qris_payment = bool(clean_payment_method and "qris" in clean_payment_method.lower())
+
     order = Order(
         store_id=store.id,
         order_number=order_number,
@@ -1013,10 +1124,26 @@ def create_public_store_order(
         customer_name=payload.customer_name.strip(),
         note=combined_note,
         gross_total=gross_total,
+        payment_method="QRIS" if is_qris_payment else clean_payment_method,
         created_by_user_id=None,
     )
     db.add(order)
     db.flush()
+
+    qris_info: PublicQrisPaymentInfo | None = None
+    if is_qris_payment:
+        try:
+            qris_raw = create_doit_qris_payment(
+                db,
+                store=store,
+                order=order,
+                customer_name=order.customer_name or payload.customer_name,
+                customer_phone=payload.customer_phone,
+            )
+            qris_info = PublicQrisPaymentInfo(**qris_raw)
+        except Exception:
+            db.rollback()
+            raise
 
     summary_items: list[PublicOrderItemSummary] = []
     for entry in prepared_items:
@@ -1092,44 +1219,144 @@ def create_public_store_order(
     db.commit()
     db.refresh(order)
 
-    wa_digits = _normalize_whatsapp_digits(store.whatsapp_number)
-    whatsapp_url: str | None = None
-    if wa_digits:
-        item_lines = "\n".join(
-            f"- {it.product_name}"
-            + (f" ({it.variant_name})" if it.variant_name else "")
-            + f" x{it.quantity} = Rp{it.subtotal:,}".replace(",", ".")
-            for it in summary_items
-        )
-        total_formatted = f"Rp{gross_total:,}".replace(",", ".")
-        wa_lines = [
-            f"Halo {store.name}, saya baru membuat pesanan di toko web:",
-            f"Nomor Pesanan: {order_number}",
-            f"Nama: {order.customer_name}",
-            "",
-            "Rincian Pesanan:",
-            item_lines,
-            f"Total: {total_formatted}",
-        ]
-        if payload.payment_method:
-            wa_lines.append(f"Pembayaran: {payload.payment_method}")
-        if payload.delivery_option:
-            wa_lines.append(f"Layanan: {payload.delivery_option}")
-        if payload.delivery_address:
-            wa_lines.append(f"Alamat: {payload.delivery_address}")
-        if payload.note:
-            wa_lines.append(f"Catatan: {payload.note}")
-        whatsapp_url = f"https://wa.me/{wa_digits}?text={quote('\n'.join(wa_lines))}"
+    whatsapp_url = _build_public_order_whatsapp_url(
+        store,
+        order_number=order_number,
+        customer_name=order.customer_name,
+        gross_total=gross_total,
+        summary_items=summary_items,
+        payment_method=order.payment_method or payload.payment_method,
+        delivery_option=payload.delivery_option,
+        delivery_address=payload.delivery_address,
+        note=payload.note,
+    )
 
     return PublicOrderCreateResponse(
         order_id=order.id,
         order_number=order.order_number,
         status=order.status,
         gross_total=order.gross_total,
+        payment_method=order.payment_method,
         items=summary_items,
+        qris=qris_info,
         whatsapp_url=whatsapp_url,
         created_at=order.created_at,
     )
+
+
+@router.get("/public/{slug}/orders/status", response_model=PublicOrdersBatchStatusResponse)
+def get_public_orders_batch_status(
+    slug: str,
+    order_numbers: str = Query(default=""),
+    db: Session = Depends(get_db),
+):
+    store = _get_published_store_or_404(slug, db)
+    numbers = [num.strip() for num in order_numbers.split(",") if num.strip()][:20]
+    if not numbers:
+        return PublicOrdersBatchStatusResponse(orders=[])
+
+    orders = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.store_id == store.id, Order.order_number.in_(numbers))
+        .order_by(Order.created_at.desc())
+        .all()
+    )
+
+    synced_count = 0
+    for ord_obj in orders:
+        if (
+            ord_obj.status == "pending"
+            and ord_obj.payment_provider == "doit_qris"
+            and ord_obj.external_payment_id
+            and synced_count < 5
+        ):
+            sync_doit_payment_status(db, store=store, order=ord_obj)
+            synced_count += 1
+
+    return PublicOrdersBatchStatusResponse(
+        orders=[_serialize_public_order_status(store, o) for o in orders]
+    )
+
+
+@router.get("/public/{slug}/orders/{order_number}", response_model=PublicOrderStatusResponse)
+def get_public_store_order_status(
+    slug: str,
+    order_number: str,
+    db: Session = Depends(get_db),
+):
+    store = _get_published_store_or_404(slug, db)
+    order = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.store_id == store.id, Order.order_number == order_number.strip())
+        .first()
+    )
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pesanan tidak ditemukan di toko ini.",
+        )
+
+    if order.status == "pending" and order.payment_provider == "doit_qris" and order.external_payment_id:
+        sync_doit_payment_status(db, store=store, order=order)
+
+    return _serialize_public_order_status(store, order)
+
+
+@router.post(
+    "/public/{slug}/orders/{order_number}/simulate-paid",
+    response_model=PublicOrderStatusResponse,
+)
+def simulate_public_qris_order_paid(
+    slug: str,
+    order_number: str,
+    db: Session = Depends(get_db),
+):
+    store = _get_published_store_or_404(slug, db)
+    creds = get_platform_doit_credentials()
+    if creds is None or creds.environment != "sandbox":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Simulasi pembayaran langsung hanya tersedia pada mode uji coba.",
+        )
+
+    order = (
+        db.query(Order)
+        .options(selectinload(Order.items))
+        .filter(Order.store_id == store.id, Order.order_number == order_number.strip())
+        .first()
+    )
+    if not order:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Pesanan tidak ditemukan di toko ini.",
+        )
+    if order.payment_provider != "doit_qris" or not order.external_payment_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pesanan ini tidak menggunakan pembayaran QRIS.",
+        )
+    if order.status == "cancelled":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pesanan sudah dibatalkan sehingga tidak dapat dibayar.",
+        )
+
+    if order.status == "pending":
+        sync_doit_payment_status(db, store=store, order=order)
+    if order.status == "pending":
+        mark_order_qris_paid(
+            db,
+            order=order,
+            paid_at=utc_now(),
+            source="sandbox_direct_simulate",
+            external_payment_id=order.external_payment_id,
+        )
+        db.commit()
+        db.refresh(order)
+
+    return _serialize_public_order_status(store, order)
 
 
 @router.post("/public/{slug}/chat", response_model=PublicStoreChatResponse)
