@@ -13,7 +13,7 @@ from app.core.database import get_db
 from app.models.models import AuditEvent, User, UserSession
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-bearer_scheme = HTTPBearer()
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def hash_password(password: str) -> str:
@@ -51,10 +51,15 @@ def resolve_inactivity_timeout_minutes(user: User | None) -> int:
 
 
 def get_current_session(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> UserSession:
     """Validate JWT, check session revocation & user inactivity timeout, and update last_active_at."""
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesi Anda telah berakhir. Silakan masuk kembali.",
+        )
     token = credentials.credentials
     try:
         payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM])

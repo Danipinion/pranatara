@@ -235,6 +235,7 @@ export default function PromosiPage() {
     approvalId?: number | null;
   } | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
+  const [publishingDirectId, setPublishingDirectId] = useState<number | null>(null);
 
   // Delete confirmation dialog
   const [deletingTarget, setDeletingTarget] = useState<PromoScheduleItem | null>(null);
@@ -451,8 +452,36 @@ export default function PromosiPage() {
     }
   };
 
+  const handlePublishDirect = async (promo: PromoScheduleItem) => {
+    if (publishingDirectId !== null || requestingApprovalId !== null) return;
+    setPublishingDirectId(promo.id);
+    try {
+      const resp = await apiFetch<{
+        promo: PromoScheduleItem;
+        message: string;
+        share_text?: string | null;
+        wa_me_url?: string | null;
+      }>(
+        `/api/v1/promos/${promo.id}/publish`,
+        { method: "POST" },
+        true
+      );
+      toast.success(resp.message || `Promo "${promo.title}" berhasil diterbitkan.`);
+      await loadData();
+      window.dispatchEvent(new Event("pranatara:refresh-shell"));
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : "Gagal menerbitkan promo secara langsung."
+      );
+    } finally {
+      setPublishingDirectId(null);
+    }
+  };
+
   const handleRequestApproval = async (promo: PromoScheduleItem) => {
-    if (requestingApprovalId !== null) return;
+    if (requestingApprovalId !== null || publishingDirectId !== null) return;
     setRequestingApprovalId(promo.id);
     try {
       const resp = await apiFetch<{
@@ -470,7 +499,7 @@ export default function PromosiPage() {
         approvalId,
       });
       toast.success(
-        "Usulan promosi diajukan ke antrean Agen AI untuk persetujuan Anda."
+        "Draf promo dikirim ke ruang Agen AI untuk ditinjau dan didiskusikan sebelum tayang."
       );
       await loadData();
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
@@ -478,7 +507,7 @@ export default function PromosiPage() {
       toast.error(
         err instanceof Error
           ? err.message
-          : "Gagal mengajukan persetujuan promosi ke agen."
+          : "Gagal mengirim promo ke Agen AI."
       );
     } finally {
       setRequestingApprovalId(null);
@@ -555,7 +584,7 @@ export default function PromosiPage() {
             Kalender Promosi
           </h1>
           <p className="text-sm text-[#586e75]">
-            Rencanakan jadwal promo lintas kanal (Telegram, draf WhatsApp, dan draf Instagram) lalu ajukan ke gerbang persetujuan agen sebelum tayang.
+            Kelola jadwal promosi lintas kanal (Telegram, WhatsApp, dan Instagram). Anda dapat langsung menerbitkannya sendiri atau mendiskusikannya terlebih dahulu bersama Agen AI.
           </p>
         </div>
 
@@ -574,10 +603,10 @@ export default function PromosiPage() {
         <div className="rounded-lg border border-[#1b6e68]/40 bg-[#1b6e68]/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5 text-sm text-[#073642]">
             <p className="font-semibold text-[#1b6e68]">
-              Usulan promosi &ldquo;{recentlyRequestedApproval.promoTitle}&rdquo; telah masuk antrean persetujuan
+              Draf promo &ldquo;{recentlyRequestedApproval.promoTitle}&rdquo; siap didiskusikan di Agen AI
             </p>
             <p className="text-xs text-[#586e75]">
-              Buka halaman Agen AI untuk meninjau pratinjau akhir dan menyetujui eksekusinya.
+              Buka halaman Agen AI untuk meninjau, meminta revisi materi, atau langsung menyetujuinya.
             </p>
           </div>
           <Link
@@ -599,7 +628,7 @@ export default function PromosiPage() {
           </p>
         </div>
         <div className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-4 space-y-1">
-          <p className="text-xs text-[#586e75]">Draf Siap Diajukan</p>
+          <p className="text-xs text-[#586e75]">Draf Siap Diterbitkan</p>
           <p className="text-2xl font-semibold text-[#073642] tabular-nums">
             {counts.draft}
           </p>
@@ -649,7 +678,9 @@ export default function PromosiPage() {
               onValueChange={(v) => setChannelFilter((v as ChannelFilter) || "all")}
             >
               <SelectTrigger className="w-48 h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be] text-xs sm:text-sm">
-                <SelectValue />
+                <SelectValue>
+                  {CHANNEL_FILTERS.find((opt) => opt.id === channelFilter)?.label || "Semua Kanal"}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
                 {CHANNEL_FILTERS.map((opt) => (
@@ -718,7 +749,7 @@ export default function PromosiPage() {
             Belum ada jadwal promosi tersimpan
           </h2>
           <p className="text-sm text-[#586e75] max-w-md mx-auto">
-            Susun rencana promo untuk Telegram, draf WhatsApp, atau draf Instagram. Semua promo tetap melewati persetujuan Anda sebelum tayang.
+            Susun rencana promo untuk Telegram, WhatsApp, atau Instagram. Anda bisa langsung menerbitkannya sendiri atau berdiskusi dulu dengan Agen AI.
           </p>
           <div className="pt-2">
             <Button
@@ -778,6 +809,7 @@ export default function PromosiPage() {
                     promo.status === "draft" || promo.status === "cancelled";
                   const canRequestApproval = promo.status === "draft";
                   const isRequesting = requestingApprovalId === promo.id;
+                  const isPublishingDirect = publishingDirectId === promo.id;
 
                   return (
                     <article
@@ -854,27 +886,49 @@ export default function PromosiPage() {
                       <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#dcd4be]">
                         <div className="flex flex-wrap items-center gap-2">
                           {canRequestApproval && (
-                            <Button
-                              type="button"
-                              disabled={isRequesting}
-                              onClick={() => handleRequestApproval(promo)}
-                              className="min-h-11 px-4 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90 text-xs sm:text-sm"
-                            >
-                              {isRequesting ? (
-                                <>
-                                  <Spinner
-                                    size="sm"
-                                    className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]"
-                                  />
-                                  Mengajukan...
-                                </>
-                              ) : (
-                                <>
-                                  <Sparkles className="h-4 w-4 mr-2" />
-                                  Ajukan Persetujuan Agen
-                                </>
-                              )}
-                            </Button>
+                            <>
+                              <Button
+                                type="button"
+                                disabled={isPublishingDirect || isRequesting}
+                                onClick={() => handlePublishDirect(promo)}
+                                className="min-h-11 px-4 rounded-md bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90 text-xs sm:text-sm"
+                              >
+                                {isPublishingDirect ? (
+                                  <>
+                                    <Spinner
+                                      size="sm"
+                                      className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]"
+                                    />
+                                    Menerbitkan...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Send className="h-4 w-4 mr-2" />
+                                    Terbitkan Langsung
+                                  </>
+                                )}
+                              </Button>
+
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={isRequesting || isPublishingDirect}
+                                onClick={() => handleRequestApproval(promo)}
+                                className="min-h-11 px-4 rounded-md border-[#073642]/30 bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs sm:text-sm"
+                              >
+                                {isRequesting ? (
+                                  <>
+                                    <Spinner size="sm" className="mr-2" />
+                                    Mengirim...
+                                  </>
+                                ) : (
+                                  <>
+                                    <Sparkles className="h-4 w-4 mr-2 text-[#b54012]" />
+                                    Diskusi dengan Agen
+                                  </>
+                                )}
+                              </Button>
+                            </>
                           )}
 
                           {promo.status === "pending_approval" && (
@@ -957,7 +1011,7 @@ export default function PromosiPage() {
               {editingPromo ? "Ubah Jadwal Promo" : "Buat Jadwal Promo"}
             </DialogTitle>
             <DialogDescription className="text-[#586e75]">
-              Jadwal baru disimpan sebagai draf. Promosi tidak langsung dikirim sebelum Anda mengajukan dan menyetujuinya lewat Agen AI.
+              Jadwal baru disimpan sebagai draf. Setelah tersimpan, Anda bisa langsung menerbitkannya sendiri atau mendiskusikannya dulu bersama Agen AI.
             </DialogDescription>
           </DialogHeader>
 
@@ -991,7 +1045,7 @@ export default function PromosiPage() {
                   }
                 >
                   <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
-                    <SelectValue />
+                    <SelectValue>{getChannelMeta(form.channel).label}</SelectValue>
                   </SelectTrigger>
                   <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
                     <SelectItem value="telegram">Telegram</SelectItem>
@@ -1028,7 +1082,11 @@ export default function PromosiPage() {
                 }
               >
                 <SelectTrigger className="w-full h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]">
-                  <SelectValue />
+                  <SelectValue>
+                    {selectedProduct
+                      ? `${selectedProduct.name} (${formatRupiah(selectedProduct.price)})`
+                      : "Tanpa produk tertentu (promo umum)"}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent className="bg-[#fefbf3] border-[#dcd4be]">
                   <SelectItem value="none">Tanpa produk tertentu (promo umum)</SelectItem>

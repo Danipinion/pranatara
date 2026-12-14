@@ -7,6 +7,7 @@ import {
   MessageCircle,
   Minus,
   Plus,
+  QrCode,
   ShoppingBag,
   Trash2,
 } from "lucide-react";
@@ -27,8 +28,11 @@ import { Textarea } from "@/components/ui/textarea";
 import {
   apiFetch,
   type PublicOrderCreateResult,
+  type PublicOrderStatusResult,
   type PublicStoreProfile,
 } from "@/lib/api";
+import { QrisPaymentPanel } from "./QrisPaymentPanel";
+import { type StoredBuyerOrder, saveBuyerOrder } from "./buyer-orders";
 import {
   type CartLineItem,
   formatRupiah,
@@ -46,6 +50,8 @@ interface StoreCartDialogProps {
   onRemoveItem: (key: string) => void;
   onClearCart: () => void;
   onOrderCreated: () => void;
+  onOrderHistoryChange?: (orders: StoredBuyerOrder[]) => void;
+  onOpenOrderHistory?: () => void;
 }
 
 export function StoreCartDialog({
@@ -58,6 +64,8 @@ export function StoreCartDialog({
   onRemoveItem,
   onClearCart,
   onOrderCreated,
+  onOrderHistoryChange,
+  onOpenOrderHistory,
 }: StoreCartDialogProps) {
   const paymentOptions = useMemo(
     () => (store.ai_payment_methods || []).map(humanizePaymentMethod),
@@ -76,6 +84,7 @@ export function StoreCartDialog({
   const [note, setNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<PublicOrderCreateResult | null>(null);
+  const [paidAt, setPaidAt] = useState<string | null>(null);
 
   useEffect(() => {
     if (paymentOptions.length > 0 && !paymentMethod) {
@@ -94,6 +103,12 @@ export function StoreCartDialog({
 
   const needsAddress =
     deliveryOption !== "" && !deliveryOption.toLowerCase().includes("ambil di toko");
+  const isQrisSelected = paymentMethod.toLowerCase().includes("qris");
+
+  const persistOrderLocally = (orderData: StoredBuyerOrder) => {
+    const next = saveBuyerOrder(store.slug, orderData);
+    onOrderHistoryChange?.(next);
+  };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,9 +143,27 @@ export function StoreCartDialog({
         false
       );
       setReceipt(result);
+      setPaidAt(null);
+      persistOrderLocally({
+        order_id: result.order_id,
+        order_number: result.order_number,
+        status: result.status,
+        gross_total: result.gross_total,
+        payment_method: result.payment_method ?? (paymentMethod || null),
+        customer_name: cleanName,
+        items: result.items,
+        qris: result.qris ?? null,
+        whatsapp_url: result.whatsapp_url,
+        paid_at: null,
+        created_at: result.created_at,
+      });
       onClearCart();
       onOrderCreated();
-      toast.success("Pesanan berhasil dikirim ke toko.");
+      toast.success(
+        result.qris
+          ? "Pesanan dibuat. Silakan pindai QRIS untuk menyelesaikan pembayaran."
+          : "Pesanan berhasil dikirim ke toko."
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Pesanan belum dapat diproses.");
     } finally {
@@ -138,10 +171,40 @@ export function StoreCartDialog({
     }
   };
 
+  const handleQrisPaid = (updated: PublicOrderStatusResult) => {
+    setPaidAt(updated.paid_at || new Date().toISOString());
+    setReceipt((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: updated.status,
+            qris: updated.qris ?? prev.qris,
+            whatsapp_url: updated.whatsapp_url ?? prev.whatsapp_url,
+          }
+        : prev
+    );
+    persistOrderLocally({
+      order_id: updated.order_id,
+      order_number: updated.order_number,
+      status: updated.status,
+      gross_total: updated.gross_total,
+      payment_method: updated.payment_method ?? "QRIS",
+      customer_name: updated.customer_name ?? customerName.trim(),
+      items: updated.items,
+      qris: updated.qris ?? null,
+      whatsapp_url: updated.whatsapp_url,
+      paid_at: updated.paid_at,
+      created_at: updated.created_at,
+    });
+    onOrderCreated();
+    toast.success("Pembayaran QRIS diterima! Pesanan otomatis masuk ke toko.");
+  };
+
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen && !submitting) {
       if (receipt) {
         setReceipt(null);
+        setPaidAt(null);
         setNote("");
       }
       onOpenChange(false);
@@ -150,20 +213,60 @@ export function StoreCartDialog({
     }
   };
 
+  const waitingQrisPayment = Boolean(receipt && receipt.qris && receipt.status === "pending");
+  const isPaidReceipt = Boolean(receipt && (receipt.status === "paid" || receipt.status === "completed"));
+
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="bg-[#fefbf3] border border-[#dcd4be] text-[#073642] sm:max-w-xl max-h-[90vh] overflow-y-auto">
-        {receipt ? (
+        {waitingQrisPayment && receipt ? (
+          <>
+            <DialogHeader>
+              <div className="flex items-center gap-2.5 text-[#b54012] mb-1">
+                <QrCode className="h-6 w-6" />
+                <DialogTitle className="text-lg font-semibold text-[#073642]">
+                  Langkah 2: Bayar dengan QRIS
+                </DialogTitle>
+              </div>
+              <DialogDescription className="text-xs text-[#586e75]">
+                Pesanan tercatat dengan status menunggu pembayaran. Begitu Anda membayar QRIS di bawah ini, status otomatis berubah Lunas di sistem {store.name}.
+              </DialogDescription>
+            </DialogHeader>
+
+            <QrisPaymentPanel
+              slug={store.slug}
+              storeName={store.name}
+              orderNumber={receipt.order_number}
+              grossTotal={receipt.gross_total}
+              initialQris={receipt.qris ?? null}
+              primaryColor={primaryColor}
+              onPaid={handleQrisPaid}
+            />
+
+            <DialogFooter className="flex-col sm:flex-row gap-2.5 bg-[#eee8d5]/60 border-t border-[#dcd4be]">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => handleClose(false)}
+                className="min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642]"
+              >
+                Bayar Nanti (Tersimpan di Pesanan Saya)
+              </Button>
+            </DialogFooter>
+          </>
+        ) : receipt ? (
           <>
             <DialogHeader>
               <div className="flex items-center gap-2.5 text-[#596b00] mb-1">
                 <CheckCircle2 className="h-6 w-6" />
                 <DialogTitle className="text-lg font-semibold text-[#073642]">
-                  Pesanan Berhasil Dibuat
+                  {isPaidReceipt ? "Pembayaran Lunas & Pesanan Masuk" : "Pesanan Berhasil Dibuat"}
                 </DialogTitle>
               </div>
               <DialogDescription className="text-xs text-[#586e75]">
-                Pesanan Anda sudah tercatat di sistem {store.name}. Simpan nomor pesanan di bawah ini.
+                {isPaidReceipt
+                  ? `Pembayaran QRIS Anda sudah diterima otomatis oleh ${store.name}. Pesanan tersimpan di riwayat perangkat Anda.`
+                  : `Pesanan Anda sudah tercatat di sistem ${store.name} dan tersimpan di riwayat Pesanan Saya.`}
               </DialogDescription>
             </DialogHeader>
 
@@ -175,12 +278,39 @@ export function StoreCartDialog({
                     {receipt.order_number}
                   </span>
                 </div>
+                {receipt.payment_method && (
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="text-[#586e75]">Metode Pembayaran</span>
+                    <span className="font-medium text-[#073642]">{receipt.payment_method}</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="text-[#586e75]">Status</span>
-                  <span className="rounded bg-[#856400]/15 px-2 py-0.5 font-medium text-[#856400]">
-                    Menunggu Konfirmasi Toko
-                  </span>
+                  {isPaidReceipt ? (
+                    <span className="rounded bg-[#596b00]/15 px-2 py-0.5 font-medium text-[#596b00]">
+                      Lunas (Diterima Toko)
+                    </span>
+                  ) : (
+                    <span className="rounded bg-[#856400]/15 px-2 py-0.5 font-medium text-[#856400]">
+                      Menunggu Konfirmasi Toko
+                    </span>
+                  )}
                 </div>
+                {paidAt && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-[#586e75]">
+                    <span>Waktu Lunas</span>
+                    <span className="tabular-nums">
+                      {new Date(paidAt).toLocaleString("id-ID", {
+                        timeZone: "Asia/Jakarta",
+                        day: "2-digit",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}{" "}
+                      WIB
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3] divide-y divide-[#dcd4be]">
@@ -216,10 +346,13 @@ export function StoreCartDialog({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => handleClose(false)}
+                onClick={() => {
+                  handleClose(false);
+                  onOpenOrderHistory?.();
+                }}
                 className="min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642]"
               >
-                Kembali ke Toko
+                Lihat Pesanan Saya
               </Button>
               {receipt.whatsapp_url && (
                 <a
@@ -437,8 +570,10 @@ export function StoreCartDialog({
                   {submitting ? (
                     <>
                       <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
-                      Mengirim Pesanan...
+                      {isQrisSelected ? "Menyiapkan QRIS..." : "Mengirim Pesanan..."}
                     </>
+                  ) : isQrisSelected ? (
+                    `Lanjut Bayar QRIS (${formatRupiah(grandTotal)})`
                   ) : (
                     `Buat Pesanan (${formatRupiah(grandTotal)})`
                   )}

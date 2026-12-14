@@ -174,6 +174,13 @@ class Order(Base):
     customer_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     gross_total: Mapped[int] = mapped_column(Integer, default=0)
+    payment_method: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    payment_provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    external_payment_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    payment_qr_content: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payment_hosted_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    payment_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
@@ -315,3 +322,15 @@ class StorefrontVersion(Base):
 
     store: Mapped["Store"] = relationship(back_populates="storefront_versions")
     published_by: Mapped["User | None"] = relationship()
+
+
+class PaymentWebhookEvent(Base):
+    __tablename__ = "payment_webhook_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    event_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    provider: Mapped[str] = mapped_column(String(40), default="doit")
+    event_type: Mapped[str] = mapped_column(String(60))
+    external_payment_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    store_id: Mapped[int | None] = mapped_column(ForeignKey("stores.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

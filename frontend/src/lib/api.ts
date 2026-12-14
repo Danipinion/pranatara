@@ -3,6 +3,7 @@ export const API_BASE_URL =
 
 const ACCESS_TOKEN_KEY = "pranatara_access_token";
 const REFRESH_TOKEN_KEY = "pranatara_refresh_token";
+export const AUTH_EXPIRED_EVENT = "pranatara:auth-expired";
 
 export interface TokenResponse {
   access_token: string;
@@ -283,6 +284,10 @@ export interface OrderRecord {
   customer_name: string | null;
   note: string | null;
   gross_total: number;
+  payment_method?: string | null;
+  payment_provider?: string | null;
+  external_payment_id?: string | null;
+  paid_at?: string | null;
   created_by_user_id?: number | null;
   items: OrderItemSnapshot[];
   created_at: string;
@@ -427,8 +432,16 @@ export interface TelegramIntegrationState {
   source?: string | null;
 }
 
+export interface DoitQrisIntegrationState {
+  connected: boolean;
+  enabled_for_store: boolean;
+  environment: string | null;
+  detail: string;
+}
+
 export interface IntegrationsState {
   telegram: TelegramIntegrationState;
+  qris: DoitQrisIntegrationState;
 }
 
 export interface SessionItem {
@@ -481,6 +494,16 @@ export function clearTokens() {
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
 
+export function notifyAuthExpired(reason?: string) {
+  clearTokens();
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(AUTH_EXPIRED_EVENT, {
+      detail: { reason: reason || "Sesi Anda telah berakhir. Silakan masuk kembali." },
+    })
+  );
+}
+
 let refreshInFlight: Promise<boolean> | null = null;
 
 async function refreshSessionOnce(): Promise<boolean> {
@@ -517,6 +540,18 @@ export async function apiFetch<T>(
   options: RequestInit = {},
   withAuth = false
 ): Promise<T> {
+  const isRefreshOrLogout =
+    path === "/api/v1/auth/refresh" || path === "/api/v1/auth/logout";
+
+  if (withAuth && !isRefreshOrLogout && !getAccessToken()) {
+    const refreshed = getRefreshToken() ? await refreshSessionOnce() : false;
+    if (!refreshed) {
+      const expiredMsg = "Sesi Anda telah berakhir. Silakan masuk kembali.";
+      notifyAuthExpired(expiredMsg);
+      throw new ApiError(expiredMsg, 401);
+    }
+  }
+
   const buildHeaders = (): Headers => {
     const headers = new Headers(options.headers);
     if (!headers.has("Content-Type") && !(options.body instanceof FormData)) {
@@ -539,8 +574,7 @@ export async function apiFetch<T>(
   if (
     res.status === 401 &&
     withAuth &&
-    path !== "/api/v1/auth/refresh" &&
-    path !== "/api/v1/auth/logout" &&
+    !isRefreshOrLogout &&
     getRefreshToken()
   ) {
     const refreshed = await refreshSessionOnce();
@@ -583,6 +617,20 @@ export async function apiFetch<T>(
     } catch {
       // keep default message
     }
+
+    const isUnauthenticated =
+      res.status === 401 ||
+      (res.status === 403 && message.trim().toLowerCase() === "not authenticated");
+
+    if (withAuth && !isRefreshOrLogout && isUnauthenticated) {
+      const friendlyMsg =
+        message.trim().toLowerCase() === "not authenticated"
+          ? "Sesi Anda telah berakhir. Silakan masuk kembali."
+          : message;
+      notifyAuthExpired(friendlyMsg);
+      throw new ApiError(friendlyMsg, 401, code, fieldErrors);
+    }
+
     throw new ApiError(message, res.status, code, fieldErrors);
   }
 
@@ -671,14 +719,46 @@ export interface PublicOrderItemSummary {
   subtotal: number;
 }
 
+export interface PublicQrisPaymentInfo {
+  payment_id: string;
+  status: string;
+  qr_content: string | null;
+  hosted_url: string | null;
+  expires_at: string | null;
+  fee_amount: number;
+  total_amount: number;
+  environment: string;
+  store_routing: string;
+}
+
 export interface PublicOrderCreateResult {
   order_id: number;
   order_number: string;
   status: string;
   gross_total: number;
+  payment_method?: string | null;
   items: PublicOrderItemSummary[];
+  qris?: PublicQrisPaymentInfo | null;
   whatsapp_url: string | null;
   created_at: string;
+}
+
+export interface PublicOrderStatusResult {
+  order_id: number;
+  order_number: string;
+  status: string;
+  gross_total: number;
+  payment_method?: string | null;
+  customer_name?: string | null;
+  items: PublicOrderItemSummary[];
+  qris?: PublicQrisPaymentInfo | null;
+  whatsapp_url: string | null;
+  paid_at: string | null;
+  created_at: string;
+}
+
+export interface PublicOrdersBatchStatusResult {
+  orders: PublicOrderStatusResult[];
 }
 
 export interface PublicStoreChatMessage {
@@ -690,4 +770,16 @@ export interface PublicStoreChatResult {
   reply: string;
   suggested_product_ids: number[];
   source: "ai" | "store_data";
+}
+
+export interface StorefrontAIAssistResult {
+  updated_config: Record<string, unknown>;
+  summary: string;
+  changed_sections: string[];
+  source: "ai" | "smart_preset";
+}
+
+export interface StorefrontBannerUploadResult {
+  hero_image_url: string | null;
+  draft_theme_config: Record<string, unknown>;
 }

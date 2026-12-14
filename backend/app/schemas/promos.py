@@ -92,3 +92,12 @@ class PromoApprovalRequestResponse(BaseModel):
     proposal_hash: str
     expires_at: datetime
     payload: dict[str, Any]
+
+
+class PromoDirectPublishResponse(BaseModel):
+    promo: PromoScheduleResponse
+    delivery_mode: str
+    external_sent: bool = False
+    share_text: str | None = None
+    wa_me_url: str | None = None
+    message: str

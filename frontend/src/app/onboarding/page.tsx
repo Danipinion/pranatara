@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { apiFetch, getAccessToken, type UserProfile } from "@/lib/api";
+import { AUTH_EXPIRED_EVENT, apiFetch, clearTokens, getAccessToken, type UserProfile } from "@/lib/api";
 import { fetchProvinces, fetchRegencies, type RegionItem } from "@/lib/regions";
 
 interface OnboardingState {
@@ -116,8 +116,16 @@ export default function OnboardingPage() {
       }
     }
     verifyUser();
+    const handleAuthExpired = (event: Event) => {
+      const custom = event as CustomEvent<{ reason?: string }>;
+      clearTokens();
+      toast.info(custom.detail?.reason || "Sesi Anda telah berakhir. Silakan masuk kembali.");
+      router.replace("/login");
+    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     return () => {
       active = false;
+      window.removeEventListener(AUTH_EXPIRED_EVENT, handleAuthExpired);
     };
   }, [router]);
 

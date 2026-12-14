@@ -11,8 +11,16 @@ class TelegramIntegrationStatus(BaseModel):
     source: str | None = None  # store, env, or None
 
 
+class DoitQrisIntegrationStatus(BaseModel):
+    connected: bool
+    enabled_for_store: bool = False
+    environment: str | None = None  # sandbox, live, or None
+    detail: str = ""
+
+
 class IntegrationsOverviewResponse(BaseModel):
     telegram: TelegramIntegrationStatus
+    qris: DoitQrisIntegrationStatus
 
 
 class TelegramConnectRequest(BaseModel):
@@ -73,3 +81,15 @@ class TelegramTestResponse(BaseModel):
 class TelegramDisconnectResponse(BaseModel):
     disconnected: bool
     message: str
+
+
+class DoitQrisToggleRequest(BaseModel):
+    enabled: bool
+
+
+class DoitQrisTestResponse(BaseModel):
+    ok: bool
+    qris_enabled: bool
+    environment: str
+    detail: str
+    verified_at: datetime

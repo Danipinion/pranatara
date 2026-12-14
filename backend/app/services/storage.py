@@ -107,6 +107,12 @@ def upload_store_logo(store_id: int, file_bytes: bytes, content_type: str, exten
     return _upload_image_object(file_bytes, content_type, key)
 
 
+def upload_store_banner(store_id: int, file_bytes: bytes, content_type: str, extension: str) -> str:
+    """Upload storefront hero banner image bytes and return the public URL."""
+    key = f"stores/{store_id}/banner-{uuid.uuid4().hex}.{extension}"
+    return _upload_image_object(file_bytes, content_type, key)
+
+
 def delete_minio_object_by_url(url: str | None) -> None:
     """Best-effort deletion of a stored object referenced by its public URL."""
     if not url:

@@ -7,7 +7,11 @@ from langgraph.types import Command
 from sqlalchemy.orm import Session
 
 from app.agent.graph import execute_approved_action, pranatara_agent
-from app.agent.tools import compute_proposal_hash, write_audit_event
+from app.agent.tools import (
+    compute_proposal_hash,
+    sync_promo_schedule_for_approval,
+    write_audit_event,
+)
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AgentApproval, PromoSchedule, Store, User, utc_now
@@ -232,6 +236,9 @@ def _create_agent_run(
     db.add(approval)
     db.flush()
 
+    if approval.action_type == "promo_post":
+        sync_promo_schedule_for_approval(db, store_id=store.id, approval=approval)
+
     write_audit_event(
         db,
         store_id=store.id,
@@ -415,6 +422,8 @@ def _run_execution_and_record(
     approval.execution_result = exec_result
 
     if ok:
+        if approval.action_type == "promo_post":
+            sync_promo_schedule_for_approval(db, store_id=store.id, approval=approval)
         proof_parts = []
         if exec_result.get("public_url"):
             proof_parts.append(f"URL {exec_result['public_url']}")
@@ -609,7 +618,11 @@ def decide_approval(
 
         linked_promo = _find_linked_promo_schedule(db, store.id, approval)
         if linked_promo is not None:
-            linked_promo.status = "draft"
+            source = _extract_payload_field(approval.payload, "source")
+            if not wants_revision and source != "promo_calendar":
+                linked_promo.status = "cancelled"
+            else:
+                linked_promo.status = "draft"
             linked_promo.updated_at = utc_now()
 
         if (
@@ -714,6 +727,9 @@ def decide_approval(
         )
         db.add(new_approval)
         db.flush()
+
+        if new_approval.action_type == "promo_post":
+            sync_promo_schedule_for_approval(db, store_id=store.id, approval=new_approval)
 
         write_audit_event(
             db,

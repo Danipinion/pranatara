@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     MINIO_BUCKET: str = "pranatara-assets"
     MINIO_PUBLIC_URL: str = "http://localhost:9000"
 
+    # QRIS Payment Gateway (doit.id)
+    DOIT_API_KEY: str = ""
+    DOIT_WEBHOOK_SECRET: str = ""
+    DOIT_BASE_URL: str = "https://pay.doit.id"
+
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 

@@ -1,4 +1,4 @@
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -9,6 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.models import (
+    AgentApproval,
     AuditEvent,
     IntegrationConnection,
     Order,
@@ -845,3 +846,199 @@ def execute_restock_po_draft(
         "supplier_message_draft": payload.get("supplier_message_draft") or "",
         "note": "Draf PO disetujui untuk arsip internal dan tidak dikirim otomatis ke supplier.",
     }
+
+
+def _extract_nested(payload: dict[str, Any] | None, key: str) -> Any:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get(key) is not None:
+        return payload.get(key)
+    nested = payload.get("payload")
+    if isinstance(nested, dict) and nested.get(key) is not None:
+        return nested.get(key)
+    return None
+
+
+def _parse_iso_datetime_safe(raw: Any, fallback: datetime) -> datetime:
+    if isinstance(raw, datetime):
+        return raw if raw.tzinfo else raw.replace(tzinfo=timezone.utc)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            dt = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return fallback
+    return fallback
+
+
+def sync_promo_schedule_for_approval(
+    db: Session,
+    *,
+    store_id: int,
+    approval: AgentApproval,
+) -> PromoSchedule | None:
+    """Ensure an agent promo_post approval is reflected in PromoSchedule for /dashboard/promosi."""
+    if approval.action_type != "promo_post":
+        return None
+
+    payload = approval.payload if isinstance(approval.payload, dict) else {}
+    channel = _normalize_promo_channel(_extract_nested(payload, "channel"))
+
+    # Locate existing PromoSchedule by payload ID, approval ID, or parent approval ID
+    schedule: PromoSchedule | None = None
+    raw_sid = _extract_nested(payload, "promo_schedule_id")
+    if raw_sid is not None:
+        try:
+            schedule = (
+                db.query(PromoSchedule)
+                .filter(PromoSchedule.id == int(raw_sid), PromoSchedule.store_id == store_id)
+                .first()
+            )
+        except (TypeError, ValueError):
+            schedule = None
+
+    if schedule is None:
+        schedule = (
+            db.query(PromoSchedule)
+            .filter(PromoSchedule.store_id == store_id, PromoSchedule.approval_id == approval.id)
+            .first()
+        )
+
+    if schedule is None and approval.parent_approval_id is not None:
+        schedule = (
+            db.query(PromoSchedule)
+            .filter(
+                PromoSchedule.store_id == store_id,
+                PromoSchedule.approval_id == approval.parent_approval_id,
+            )
+            .first()
+        )
+
+    # Determine target PromoSchedule status from approval state
+    if approval.status == "pending":
+        target_status = "pending_approval"
+    elif approval.status == "approved":
+        exec_res = approval.execution_result if isinstance(approval.execution_result, dict) else {}
+        if approval.execution_status == "executed" and (
+            channel == "telegram" or exec_res.get("external_sent") is True
+        ):
+            target_status = "published"
+        else:
+            target_status = "approved"
+    else:
+        # Don't create brand-new schedule rows for old rejected/expired proposals
+        if schedule is None:
+            return None
+        source = _extract_nested(payload, "source")
+        target_status = "draft" if source == "promo_calendar" else "cancelled"
+
+    raw_pid = _extract_nested(payload, "product_id")
+    product: Product | None = None
+    if raw_pid is not None:
+        try:
+            product = (
+                db.query(Product)
+                .filter(Product.id == int(raw_pid), Product.store_id == store_id)
+                .first()
+            )
+        except (TypeError, ValueError):
+            product = None
+
+    raw_discount = _extract_nested(payload, "discount_pct")
+    discount_pct = 0
+    if raw_discount is not None:
+        try:
+            discount_pct = max(0, min(90, int(round(float(raw_discount)))))
+        except (TypeError, ValueError):
+            discount_pct = 0
+    else:
+        orig_price = _extract_nested(payload, "original_price") or (product.price if product else None)
+        promo_price = _extract_nested(payload, "promo_price")
+        if orig_price and promo_price is not None:
+            try:
+                op = int(orig_price)
+                pp = int(promo_price)
+                if op > 0 and 0 <= pp < op:
+                    discount_pct = max(0, min(90, int(round(((op - pp) / op) * 100))))
+            except (TypeError, ValueError):
+                discount_pct = 0
+
+    raw_title = (
+        _extract_nested(payload, "title")
+        or (f"Promo {product.name}" if product else None)
+        or _extract_nested(payload, "summary")
+        or "Promo Usulan Agen"
+    )
+    title = str(raw_title).strip()[:180] or "Promo Usulan Agen"
+
+    raw_caption = _extract_nested(payload, "caption")
+    caption = str(raw_caption).strip()[:4000] if raw_caption else None
+
+    fallback_dt = approval.created_at or utc_now()
+    scheduled_at = _parse_iso_datetime_safe(_extract_nested(payload, "scheduled_at"), fallback_dt)
+
+    now = utc_now()
+    if schedule is None:
+        schedule = PromoSchedule(
+            store_id=store_id,
+            product_id=product.id if product else None,
+            approval_id=approval.id,
+            title=title,
+            channel=channel,
+            discount_pct=discount_pct,
+            caption=caption,
+            scheduled_at=scheduled_at,
+            status=target_status,
+            created_at=fallback_dt,
+            updated_at=now,
+        )
+        db.add(schedule)
+        db.flush()
+    else:
+        schedule.approval_id = approval.id
+        schedule.product_id = product.id if product else schedule.product_id
+        schedule.title = title
+        schedule.channel = channel
+        schedule.discount_pct = discount_pct
+        if caption:
+            schedule.caption = caption
+        schedule.scheduled_at = scheduled_at
+        schedule.status = target_status
+        schedule.updated_at = now
+
+    return schedule
+
+
+def sync_missing_agent_promos_for_store(db: Session, store_id: int) -> int:
+    """Backfill PromoSchedule rows for any agent promo_post approvals not yet listed on /dashboard/promosi."""
+    approvals = (
+        db.query(AgentApproval)
+        .filter(
+            AgentApproval.store_id == store_id,
+            AgentApproval.action_type == "promo_post",
+            AgentApproval.status.in_(["pending", "approved"]),
+        )
+        .order_by(AgentApproval.created_at.asc(), AgentApproval.id.asc())
+        .all()
+    )
+    if not approvals:
+        return 0
+
+    existing_by_approval = {
+        row.approval_id
+        for row in db.query(PromoSchedule.approval_id)
+        .filter(PromoSchedule.store_id == store_id, PromoSchedule.approval_id.isnot(None))
+        .all()
+    }
+
+    created_or_updated = 0
+    for appr in approvals:
+        if appr.id in existing_by_approval:
+            continue
+        sched = sync_promo_schedule_for_approval(db, store_id=store_id, approval=appr)
+        if sched is not None:
+            created_or_updated += 1
+
+    if created_or_updated > 0:
+        db.commit()
+    return created_or_updated

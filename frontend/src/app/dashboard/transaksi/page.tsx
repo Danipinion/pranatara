@@ -52,6 +52,7 @@ import {
   API_BASE_URL,
   apiFetch,
   getAccessToken,
+  notifyAuthExpired,
   type OrderChannel,
   type OrderRecord,
   type OrderStatus,
@@ -566,6 +567,11 @@ function TransaksiPageContent() {
         method: "GET",
         headers,
       });
+
+      if (res.status === 401) {
+        notifyAuthExpired("Sesi Anda telah berakhir. Silakan masuk kembali.");
+        return;
+      }
 
       if (!res.ok) {
         throw new Error(`Gagal mengekspor CSV (${res.status}).`);
@@ -1139,9 +1145,19 @@ function TransaksiPageContent() {
                         </TableCell>
                         <TableCell>
                           <div className="space-y-1">
-                            <Badge variant="outline" className={channelMeta.className}>
-                              {channelMeta.label}
-                            </Badge>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant="outline" className={channelMeta.className}>
+                                {channelMeta.label}
+                              </Badge>
+                              {order.payment_method && (
+                                <Badge
+                                  variant="outline"
+                                  className="rounded-md bg-[#fdf6e3] text-[#073642] border-[#dcd4be] text-[11px]"
+                                >
+                                  {order.payment_method}
+                                </Badge>
+                              )}
+                            </div>
                             <p className="text-xs font-medium text-[#073642]">
                               {order.customer_name || "Pelanggan Umum"}
                             </p>
@@ -1235,6 +1251,14 @@ function TransaksiPageContent() {
                       <Badge variant="outline" className={channelMeta.className}>
                         {channelMeta.label}
                       </Badge>
+                      {order.payment_method && (
+                        <Badge
+                          variant="outline"
+                          className="rounded-md bg-[#fdf6e3] text-[#073642] border-[#dcd4be] text-[11px]"
+                        >
+                          {order.payment_method}
+                        </Badge>
+                      )}
                       <span className="font-medium text-[#073642]">
                         {order.customer_name || "Pelanggan Umum"}
                       </span>
