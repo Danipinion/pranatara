@@ -727,3 +727,15 @@ export interface PublicStoreChatResult {
   suggested_product_ids: number[];
   source: "ai" | "store_data";
 }
+
+export interface StorefrontAIAssistResult {
+  updated_config: Record<string, unknown>;
+  summary: string;
+  changed_sections: string[];
+  source: "ai" | "smart_preset";
+}
+
+export interface StorefrontBannerUploadResult {
+  hero_image_url: string | null;
+  draft_theme_config: Record<string, unknown>;
+}

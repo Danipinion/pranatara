@@ -290,3 +290,20 @@ class PublicStoreChatResponse(BaseModel):
     reply: str
     suggested_product_ids: list[int] = Field(default_factory=list)
     source: Literal["ai", "store_data"] = "store_data"
+
+
+class StorefrontAIAssistRequest(BaseModel):
+    instruction: str = Field(..., min_length=3, max_length=600)
+    current_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class StorefrontAIAssistResponse(BaseModel):
+    updated_config: dict[str, Any]
+    summary: str
+    changed_sections: list[str] = Field(default_factory=list)
+    source: Literal["ai", "smart_preset"] = "smart_preset"
+
+
+class StorefrontBannerUploadResponse(BaseModel):
+    hero_image_url: str | None = None
+    draft_theme_config: dict[str, Any] = Field(default_factory=dict)

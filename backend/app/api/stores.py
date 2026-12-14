@@ -39,6 +39,9 @@ from app.schemas.store import (
     PublicStoreProfileResponse,
     PublishProposalResponse,
     SlugCheckResponse,
+    StorefrontAIAssistRequest,
+    StorefrontAIAssistResponse,
+    StorefrontBannerUploadResponse,
     StorefrontDraftUpdateRequest,
     StorefrontStateResponse,
     StorefrontVersionResponse,
@@ -47,10 +50,12 @@ from app.schemas.store import (
 )
 from app.services.storage import (
     delete_minio_object_by_url,
+    upload_store_banner,
     upload_store_logo,
     validate_image_upload,
 )
 from app.services.storefront_assistant import answer_buyer_question
+from app.services.storefront_cms_ai import generate_storefront_cms_update
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/stores", tags=["Stores & Onboarding"])
@@ -513,6 +518,8 @@ def update_my_storefront_draft(
     if "draft_theme_config" in updates and updates["draft_theme_config"] is not None:
         merged_draft = _effective_draft_config(store)
         merged_draft.update(updates["draft_theme_config"])
+        # Sector template stays tied to store.sector
+        merged_draft["template_type"] = store.sector
         store.draft_theme_config = merged_draft
         changed_fields.append("draft_theme_config")
 
@@ -538,6 +545,99 @@ def update_my_storefront_draft(
     db.commit()
     db.refresh(store)
     return _build_storefront_state(store, db)
+
+
+@router.post("/me/storefront/banner", response_model=StorefrontBannerUploadResponse)
+async def upload_storefront_hero_banner(
+    file: UploadFile = File(...),
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    data, content_type, ext = await validate_image_upload(file, label="gambar sampul toko")
+    try:
+        new_banner_url = upload_store_banner(store.id, data, content_type, ext)
+    except Exception as exc:
+        logger.exception("Failed uploading storefront banner")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Gambar sampul belum bisa disimpan saat ini. Silakan coba lagi sebentar.",
+        ) from exc
+
+    draft = _effective_draft_config(store)
+    old_banner_url = draft.get("hero_image_url") if isinstance(draft.get("hero_image_url"), str) else None
+    draft["hero_image_url"] = new_banner_url
+    draft["template_type"] = store.sector
+    store.draft_theme_config = draft
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="storefront_draft_saved",
+        entity_type="store",
+        entity_id=str(store.id),
+        summary="Mengunggah gambar sampul tampilan toko web.",
+        metadata={"hero_image_url": new_banner_url},
+    )
+    db.commit()
+    db.refresh(store)
+
+    live_banner = (store.theme_config or {}).get("hero_image_url") if isinstance(store.theme_config, dict) else None
+    if old_banner_url and old_banner_url != new_banner_url and old_banner_url != live_banner:
+        delete_minio_object_by_url(old_banner_url)
+
+    return StorefrontBannerUploadResponse(
+        hero_image_url=new_banner_url,
+        draft_theme_config=dict(store.draft_theme_config or {}),
+    )
+
+
+@router.delete("/me/storefront/banner", response_model=StorefrontBannerUploadResponse)
+def delete_storefront_hero_banner(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    draft = _effective_draft_config(store)
+    old_banner_url = draft.get("hero_image_url") if isinstance(draft.get("hero_image_url"), str) else None
+    draft["hero_image_url"] = None
+    draft["template_type"] = store.sector
+    store.draft_theme_config = draft
+    db.commit()
+    db.refresh(store)
+
+    live_banner = (store.theme_config or {}).get("hero_image_url") if isinstance(store.theme_config, dict) else None
+    if old_banner_url and old_banner_url != live_banner:
+        delete_minio_object_by_url(old_banner_url)
+
+    return StorefrontBannerUploadResponse(
+        hero_image_url=None,
+        draft_theme_config=dict(store.draft_theme_config or {}),
+    )
+
+
+@router.post("/me/storefront/ai-assist", response_model=StorefrontAIAssistResponse)
+def ai_assist_storefront_design(
+    payload: StorefrontAIAssistRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    products = _load_public_products(store.id, db)
+    base_config = dict(payload.current_config or _effective_draft_config(store))
+    updated_config, summary, changed_sections, source = generate_storefront_cms_update(
+        store=store,
+        products=products,
+        current_config=base_config,
+        instruction=payload.instruction,
+    )
+    return StorefrontAIAssistResponse(
+        updated_config=updated_config,
+        summary=summary,
+        changed_sections=changed_sections,
+        source="ai" if source == "ai" else "smart_preset",
+    )
 
 
 @router.post("/me/storefront/publish-proposal", response_model=PublishProposalResponse, status_code=status.HTTP_201_CREATED)
