@@ -14,8 +14,11 @@ from app.core.config import settings
 from app.core.crypto import decrypt_integration_token
 from app.core.database import SessionLocal
 from app.models.models import IntegrationConnection, PlatformAiDailyUsage, Store, utc_now
+from app.services.web_push import trigger_push_notification_async
 
 logger = logging.getLogger(__name__)
+
+_QUOTA_PUSH_SENT_DAYS: set[tuple[int, str]] = set()
 
 VALID_AI_PROVIDERS = ("gemini", "claude", "openai")
 DEFAULT_PLATFORM_GEMINI_MODEL = "gemini-4-hydrogen"
@@ -823,6 +826,21 @@ def consume_platform_ai_quota_if_needed(
 
     current_used = max(0, int(row.used_count or 0)) if row else 0
     if current_used >= limit:
+        quota_key = (resolved_uid, today_wib)
+        if quota_key not in _QUOTA_PUSH_SENT_DAYS:
+            _QUOTA_PUSH_SENT_DAYS.add(quota_key)
+            trigger_push_notification_async(
+                store_id=store_id,
+                user_id=resolved_uid,
+                pref_key="ai_quota_exhausted",
+                title="Kuota Uji Coba AI Platform Habis",
+                body=(
+                    f"Kuota harian {limit}/{limit} telah terpakai. "
+                    "Pasang kunci AI pribadi di Pengaturan atau tunggu reset pukul 00.00 WIB."
+                ),
+                url="/dashboard/pengaturan?tab=usaha&section=integrasi",
+                tag=f"ai-quota-{today_wib}",
+            )
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=(
@@ -832,8 +850,25 @@ def consume_platform_ai_quota_if_needed(
         )
 
     if consume and row is not None:
-        row.used_count = current_used + 1
+        new_used = current_used + 1
+        row.used_count = new_used
         row.updated_at = utc_now()
         db.commit()
+        if new_used >= limit:
+            quota_key = (resolved_uid, today_wib)
+            if quota_key not in _QUOTA_PUSH_SENT_DAYS:
+                _QUOTA_PUSH_SENT_DAYS.add(quota_key)
+                trigger_push_notification_async(
+                    store_id=store_id,
+                    user_id=resolved_uid,
+                    pref_key="ai_quota_exhausted",
+                    title="Kuota Uji Coba AI Platform Habis",
+                    body=(
+                        f"Kuota harian {limit}/{limit} baru saja habis. "
+                        "Pasang kunci AI pribadi atau tunggu reset pukul 00.00 WIB."
+                    ),
+                    url="/dashboard/pengaturan?tab=usaha&section=integrasi",
+                    tag=f"ai-quota-{today_wib}",
+                )
 
     return True

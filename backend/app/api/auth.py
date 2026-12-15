@@ -22,6 +22,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.models import AuditEvent, EmailOTP, User, UserSession
+from app.services.web_push import trigger_push_notification_async
 from app.schemas.auth import (
     ChangePasswordRequest,
     ChangePasswordResponse,
@@ -191,6 +192,16 @@ def _create_session_tokens(db: Session, user: User, request: Request) -> TokenRe
     db.commit()
     db.refresh(session)
 
+    if not matching_sessions and len(active_sessions) > 0:
+        trigger_push_notification_async(
+            user_id=user.id,
+            pref_key="security_alert",
+            title="Login dari Perangkat Baru",
+            body=f"Akun Anda masuk dari {device_info} (IP {ip_address}).",
+            url="/dashboard/pengaturan?tab=profil&section=keamanan",
+            tag=f"login-device-{session.id}",
+        )
+
     access_token = create_access_token(user_id=user.id, session_id=session.id)
     return TokenResponse(
         access_token=access_token,
@@ -317,6 +328,14 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
                     summary=f"Akses masuk dikunci sementara selama {settings.LOGIN_LOCKOUT_MINUTES} menit setelah {settings.MAX_FAILED_LOGIN_ATTEMPTS} kali kata sandi salah.",
                 )
                 db.commit()
+                trigger_push_notification_async(
+                    user_id=user.id,
+                    pref_key="security_alert",
+                    title="Keamanan: Akses Masuk Dijeda",
+                    body=f"Terjadi {settings.MAX_FAILED_LOGIN_ATTEMPTS} percobaan kata sandi salah pada akun Anda.",
+                    url="/dashboard/pengaturan?tab=profil&section=keamanan",
+                    tag=f"lockout-{user.id}",
+                )
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                     detail=f"Terlalu banyak percobaan masuk yang gagal. Akun dijeda sementara selama {settings.LOGIN_LOCKOUT_MINUTES} menit.",

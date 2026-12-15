@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  enableAndSubscribeWebPush,
+  getWebPushStatus,
+  sendTestWebPush,
+  unsubscribeWebPush,
+  type PushStatusSummary,
+} from "@/lib/webPush";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
@@ -162,11 +169,15 @@ const STORE_CATEGORIES: SettingsCategoryItem<StoreCategory>[] = [
   },
 ];
 
-const DEFAULT_NOTIFICATION_PREFS: NotificationPrefs = {
+const DEFAULT_NOTIFICATION_PREFS: Required<NotificationPrefs> = {
   new_approval: true,
   critical_stock: true,
   publish_failed: true,
   new_order: true,
+  ai_quota_exhausted: true,
+  qris_payment_paid: true,
+  promo_sent: true,
+  security_alert: true,
 };
 
 function buildInitialForm(store: StoreProfile): StoreFormState {
@@ -220,6 +231,16 @@ function buildInitialForm(store: StoreProfile): StoreFormState {
         store.notification_prefs?.publish_failed ?? DEFAULT_NOTIFICATION_PREFS.publish_failed,
       new_order:
         store.notification_prefs?.new_order ?? DEFAULT_NOTIFICATION_PREFS.new_order,
+      qris_payment_paid:
+        store.notification_prefs?.qris_payment_paid ??
+        DEFAULT_NOTIFICATION_PREFS.qris_payment_paid,
+      ai_quota_exhausted:
+        store.notification_prefs?.ai_quota_exhausted ??
+        DEFAULT_NOTIFICATION_PREFS.ai_quota_exhausted,
+      promo_sent:
+        store.notification_prefs?.promo_sent ?? DEFAULT_NOTIFICATION_PREFS.promo_sent,
+      security_alert:
+        store.notification_prefs?.security_alert ?? DEFAULT_NOTIFICATION_PREFS.security_alert,
     },
   };
 }
@@ -311,6 +332,17 @@ export function StoreSettingsTab({
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(false);
   const [disconnectingTelegram, setDisconnectingTelegram] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushStatusSummary | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
+
+  const refreshPushStatus = useCallback(async () => {
+    const summary = await getWebPushStatus();
+    setPushStatus(summary);
+  }, []);
+
+  useEffect(() => {
+    refreshPushStatus();
+  }, [refreshPushStatus]);
 
   const loadIntegrations = useCallback(async () => {
     setIntegrationsError(null);
@@ -1278,9 +1310,125 @@ export function StoreSettingsTab({
                     Preferensi Notifikasi
                   </h2>
                   <p className="text-xs text-[#586e75]">
-                    Pilih jenis pemberitahuan penting yang ingin Anda pantau di ruang kerja toko.
+                    Atur izin notifikasi langsung di perangkat ini dan pilih peristiwa toko yang perlu diberitahukan.
                   </p>
                 </div>
+              </div>
+
+              {/* Status & Uji Notifikasi Browser (VAPID Web Push) */}
+              <div className="rounded-md border border-[#dcd4be] bg-[#fdf6e3] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs sm:text-sm font-semibold text-[#073642]">
+                      Notifikasi Langsung Perangkat Ini
+                    </p>
+                    <Badge
+                      variant="outline"
+                      className={`text-[11px] ${
+                        pushStatus?.subscribed
+                          ? "border-[#5d7715]/40 bg-[#5d7715]/10 text-[#5d7715]"
+                          : pushStatus?.permission === "denied"
+                            ? "border-[#be2523]/40 bg-[#be2523]/10 text-[#be2523]"
+                            : "border-[#dcd4be] bg-[#eee8d5] text-[#586e75]"
+                      }`}
+                    >
+                      {!pushStatus?.supported
+                        ? "Browser Tidak Mendukung"
+                        : pushStatus.subscribed
+                          ? "Aktif"
+                          : pushStatus.permission === "denied"
+                            ? "Diblokir Browser"
+                            : "Belum Diaktifkan"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-[#586e75]">
+                    {pushStatus?.permission === "denied"
+                      ? "Izin notifikasi sedang diblokir di pengaturan situs browser. Ubah ke Izinkan lewat ikon pengaturan di sebelah alamat web."
+                      : pushStatus?.subscribed
+                        ? "Perangkat ini siap menerima notifikasi real-time meski tab sedang ditutup."
+                        : "Aktifkan izin agar pemberitahuan penting langsung muncul di layar perangkat Anda."}
+                  </p>
+                </div>
+
+                {pushStatus?.supported && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {!pushStatus.subscribed ? (
+                      <Button
+                        type="button"
+                        disabled={pushBusy || pushStatus.permission === "denied"}
+                        onClick={async () => {
+                          setPushBusy(true);
+                          try {
+                            const res = await enableAndSubscribeWebPush();
+                            if (res.ok) {
+                              toast.success(res.message);
+                            } else {
+                              toast.info(res.message);
+                            }
+                            await refreshPushStatus();
+                          } catch (err) {
+                            toast.error(
+                              err instanceof Error
+                                ? err.message
+                                : "Gagal mengaktifkan notifikasi."
+                            );
+                          } finally {
+                            setPushBusy(false);
+                          }
+                        }}
+                        className="min-h-10 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90 text-xs"
+                      >
+                        {pushBusy ? "Mengaktifkan..." : "Aktifkan Notifikasi"}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={pushBusy}
+                          onClick={async () => {
+                            setPushBusy(true);
+                            try {
+                              const res = await sendTestWebPush();
+                              toast.success(res.message);
+                            } catch (err) {
+                              toast.error(
+                                err instanceof Error
+                                  ? err.message
+                                  : "Gagal mengirim notifikasi uji coba."
+                              );
+                            } finally {
+                              setPushBusy(false);
+                            }
+                          }}
+                          className="min-h-10 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5] text-xs"
+                        >
+                          Tes Kirim Notifikasi
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          disabled={pushBusy}
+                          onClick={async () => {
+                            setPushBusy(true);
+                            try {
+                              await unsubscribeWebPush();
+                              toast.info("Notifikasi langsung untuk perangkat ini dimatikan.");
+                              await refreshPushStatus();
+                            } catch {
+                              toast.error("Gagal mematikan notifikasi perangkat.");
+                            } finally {
+                              setPushBusy(false);
+                            }
+                          }}
+                          className="min-h-10 text-xs text-[#be2523] hover:bg-[#be2523]/10"
+                        >
+                          Matikan
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 sm:gap-x-6 sm:gap-y-4">
@@ -1346,6 +1494,70 @@ export function StoreSettingsTab({
                   }
                   label="Pesanan / transaksi baru tercatat"
                   description="Ingatkan ketika transaksi kasir offline atau pesanan online baru berhasil dicatat."
+                />
+
+                <Checkbox
+                  id="notif-qris-paid"
+                  checked={Boolean(form.notification_prefs.qris_payment_paid)}
+                  onCheckedChange={(checked) =>
+                    setForm((p) => ({
+                      ...p,
+                      notification_prefs: {
+                        ...p.notification_prefs,
+                        qris_payment_paid: checked,
+                      },
+                    }))
+                  }
+                  label="Pembayaran QRIS berhasil diterima"
+                  description="Ingatkan langsung saat pembayaran QRIS dari pembeli otomatis terverifikasi lunas."
+                />
+
+                <Checkbox
+                  id="notif-ai-quota"
+                  checked={Boolean(form.notification_prefs.ai_quota_exhausted)}
+                  onCheckedChange={(checked) =>
+                    setForm((p) => ({
+                      ...p,
+                      notification_prefs: {
+                        ...p.notification_prefs,
+                        ai_quota_exhausted: checked,
+                      },
+                    }))
+                  }
+                  label="Kuota AI platform habis"
+                  description="Ingatkan saat kuota uji coba harian AI platform (10/10) habis agar bisa beralih ke AI pribadi."
+                />
+
+                <Checkbox
+                  id="notif-promo-sent"
+                  checked={Boolean(form.notification_prefs.promo_sent)}
+                  onCheckedChange={(checked) =>
+                    setForm((p) => ({
+                      ...p,
+                      notification_prefs: {
+                        ...p.notification_prefs,
+                        promo_sent: checked,
+                      },
+                    }))
+                  }
+                  label="Pengiriman promo Telegram berhasil"
+                  description="Konfirmasi langsung saat promo yang disetujui telah selesai terkirim ke channel Telegram."
+                />
+
+                <Checkbox
+                  id="notif-security-alert"
+                  checked={Boolean(form.notification_prefs.security_alert)}
+                  onCheckedChange={(checked) =>
+                    setForm((p) => ({
+                      ...p,
+                      notification_prefs: {
+                        ...p.notification_prefs,
+                        security_alert: checked,
+                      },
+                    }))
+                  }
+                  label="Keamanan akun & login perangkat baru"
+                  description="Ingatkan bila akun masuk dari perangkat/IP berbeda atau ada percobaan masuk gagal berulang."
                 />
               </div>
             </section>
