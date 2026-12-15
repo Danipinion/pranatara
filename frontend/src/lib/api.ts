@@ -414,6 +414,8 @@ export interface AgentApprovalDetail extends AgentApprovalItem {
 export interface AgentRunResponse {
   run_id?: string;
   approval_id?: number | null;
+  approval_ids?: number[];
+  proposals_count?: number;
   thread_id: string;
   status: string;
   process_status?: string;
@@ -421,7 +423,54 @@ export interface AgentRunResponse {
   proposal_hash?: string | null;
   expires_at?: string | null;
   proposal?: AgentApprovalPayload | null;
+  proposals?: AgentApprovalPayload[];
+  tool_calls_used?: number;
+  guardrail_status?: string;
+  critic_status?: string;
   message?: string;
+}
+
+export interface AgentEvalCaseResult {
+  id: string;
+  title: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface AgentEvalSuiteResponse {
+  total_cases: number;
+  passed_cases: number;
+  score_pct: number;
+  ran_at: string;
+  results: AgentEvalCaseResult[];
+}
+
+export interface AgentTraceSummaryItem {
+  id: number;
+  workflow: string;
+  latency_ms: number;
+  tokens_est: number;
+  tool_calls_count: number;
+  retry_count: number;
+  guardrail_status: string;
+  critic_status?: string | null;
+  success: boolean;
+  created_at: string;
+}
+
+export interface AgentObservabilityResponse {
+  window_days: number;
+  total_runs_30d: number;
+  approved_count_30d: number;
+  rejected_count_30d: number;
+  approval_rate_pct: number | null;
+  avg_latency_ms: number;
+  total_tokens_est_30d: number;
+  total_tool_calls_30d: number;
+  guardrail_interventions_30d: number;
+  critic_repairs_30d: number;
+  memory: Record<string, unknown>;
+  recent_traces: AgentTraceSummaryItem[];
 }
 
 export interface TelegramIntegrationState {

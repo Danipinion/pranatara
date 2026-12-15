@@ -18,6 +18,7 @@ import {
   Package,
   RefreshCw,
   Send,
+  ShieldCheck,
   Store,
   TrendingDown,
   TrendingUp,
@@ -395,6 +396,14 @@ export function ApprovalCard({
     formatDataBasis(proposal.data_basis) ??
     formatDataBasis(payload.data_basis) ??
     asString(payload.data_range);
+
+  const criticVerification = asRecord(payload.critic_verification);
+  const criticStatus = asString(criticVerification?.status);
+  const criticSummary = asString(criticVerification?.summary);
+  const criticNotes = Array.isArray(criticVerification?.notes)
+    ? criticVerification.notes.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+    : [];
+  const maxRevisionsReached = (proposalVersion ?? 1) >= 4;
 
   const hasPriceChange = promoPrice !== null || originalPrice !== null;
   const hasThemeDetails = Boolean(themeConfig || (storeChanges && storeChanges.length > 0));
@@ -969,6 +978,45 @@ export function ApprovalCard({
           </div>
         )}
 
+        {/* Critic Verification Strip */}
+        {criticVerification && (
+          <div
+            className={`rounded-md border px-3.5 py-2.5 text-xs space-y-1 ${
+              criticStatus === "repaired"
+                ? "border-[#b58900]/40 bg-[#b58900]/10 text-[#073642]"
+                : criticStatus === "warning"
+                  ? "border-[#be2523]/30 bg-[#be2523]/10 text-[#073642]"
+                  : "border-[#5d7715]/30 bg-[#5d7715]/10 text-[#073642]"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold">
+                {criticStatus === "warning" ? (
+                  <AlertTriangle className="h-3.5 w-3.5 text-[#be2523]" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#5d7715]" />
+                )}
+                Verifikasi Sistem
+              </span>
+              <span className="font-medium">
+                {criticStatus === "repaired"
+                  ? "Diperbaiki Otomatis"
+                  : criticStatus === "warning"
+                    ? "Peringatan Verifikasi"
+                    : "Lolos Verifikasi"}
+              </span>
+            </div>
+            {criticSummary && <p className="text-[#586e75]">{criticSummary}</p>}
+            {criticNotes.length > 0 && (
+              <ul className="list-disc pl-4 text-[#586e75] space-y-0.5">
+                {criticNotes.slice(0, 3).map((note, idx) => (
+                  <li key={idx}>{note}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         {/* Rejection Reason */}
         {status === "rejected" && rejectionReason && (
           <div className="rounded-md border border-[#be2523]/30 bg-[#be2523]/10 p-3 text-xs text-[#073642] space-y-1">
@@ -1158,14 +1206,19 @@ export function ApprovalCard({
               <Button
                 variant="outline"
                 className="min-h-11 rounded-md border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
-                disabled={isSubmitting}
+                disabled={isSubmitting || maxRevisionsReached}
+                title={
+                  maxRevisionsReached
+                    ? "Batas maksimal 3 kali revisi tercapai. Tolak tanpa revisi jika ingin mulai ulang."
+                    : undefined
+                }
                 onClick={() => {
                   setReason("");
                   setActionMode("revise");
                 }}
               >
                 <RefreshCw className="h-4 w-4 mr-2" />
-                Revisi
+                {maxRevisionsReached ? "Revisi Maks (3x)" : "Revisi"}
               </Button>
               <Button
                 variant="outline"

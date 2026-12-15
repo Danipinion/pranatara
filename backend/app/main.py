@@ -16,6 +16,7 @@ from app.api.stores import router as stores_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.models import models as _models  # noqa: F401
+from app.services.agent_scheduler import start_agent_scheduler, stop_agent_scheduler
 
 POSTGRES_SAFE_MIGRATIONS = [
     # Users
@@ -67,6 +68,8 @@ POSTGRES_SAFE_MIGRATIONS = [
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",
     # Platform AI daily trial quota
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_platform_ai_daily_usage_user_date ON platform_ai_daily_usage (user_id, usage_date_wib)",
+    # Long-term agent memory unique constraint
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_store_agent_memories_store_key ON store_agent_memories (store_id, memory_key)",
 ]
 
 
@@ -81,7 +84,11 @@ def _run_safe_schema_migrations() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _run_safe_schema_migrations()
-    yield
+    start_agent_scheduler()
+    try:
+        yield
+    finally:
+        await stop_agent_scheduler()
 
 
 app = FastAPI(

@@ -2,11 +2,18 @@ import copy
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.models.models import Product, Store
+from app.services.agent_guardrails import (
+    moderate_text_output,
+    sanitize_context_for_prompt,
+    whitelist_theme_config,
+)
+from app.services.agent_telemetry import estimate_tokens, record_agent_trace
 from app.services.ai_provider import build_store_llm
 
 logger = logging.getLogger(__name__)
@@ -459,6 +466,7 @@ def generate_storefront_cms_update(
     db: Session | None = None,
 ) -> tuple[dict[str, Any], str, list[str], str]:
     clean_instruction = instruction.strip()
+    t0 = time.time()
 
     llm = build_store_llm(store_id=store.id, db=db, temperature=0.35, timeout=20)
     if llm is not None:
@@ -492,16 +500,16 @@ def generate_storefront_cms_update(
             user_prompt = json.dumps(
                 {
                     "store": {
-                        "name": store.name,
+                        "name": sanitize_context_for_prompt(store.name, max_len=100),
                         "sector": store.sector,
-                        "description": store.description,
+                        "description": sanitize_context_for_prompt(store.description, max_len=250),
                         "city": store.city,
                         "payments": store.ai_payment_methods,
                         "deliveries": store.ai_delivery_options,
                         "sample_products": product_names,
                     },
                     "current_config": current_config,
-                    "instruction": clean_instruction,
+                    "instruction": sanitize_context_for_prompt(clean_instruction, max_len=600),
                 },
                 ensure_ascii=False,
             )
@@ -512,17 +520,46 @@ def generate_storefront_cms_update(
             parsed = json.loads(raw)
 
             if isinstance(parsed, dict) and isinstance(parsed.get("patch"), dict):
-                merged = _merge_and_sanitize_config(current_config, parsed["patch"], store.sector)
-                summary = _clean_text(str(parsed.get("summary") or "Desain toko berhasil diperbarui sesuai arahan Anda."))
+                clean_patch, dropped = whitelist_theme_config(parsed["patch"])
+                merged = _merge_and_sanitize_config(current_config, clean_patch, store.sector)
+                raw_summary = str(parsed.get("summary") or "Desain toko berhasil diperbarui sesuai arahan Anda.")
+                _, sum_issues, clean_summary = moderate_text_output(raw_summary)
                 raw_changed = parsed.get("changed_sections")
                 changed_sections = (
                     [str(s) for s in raw_changed if isinstance(s, str)]
                     if isinstance(raw_changed, list)
                     else ["theme"]
                 )
-                return merged, summary, changed_sections, "ai"
+                notes = list(sum_issues) + ([f"dropped_keys:{','.join(dropped[:3])}"] if dropped else [])
+                if db is not None and hasattr(db, "add"):
+                    record_agent_trace(
+                        db,
+                        store_id=store.id,
+                        workflow="cms_ai",
+                        provider=type(llm).__name__,
+                        model=getattr(llm, "model", None),
+                        latency_ms=int((time.time() - t0) * 1000),
+                        input_tokens_est=estimate_tokens(system_prompt) + estimate_tokens(user_prompt),
+                        output_tokens_est=estimate_tokens(raw),
+                        guardrail_status="repaired" if notes else "passed",
+                        guardrail_notes=notes,
+                        success=True,
+                    )
+                return merged, _clean_text(clean_summary), changed_sections, "ai"
         except Exception as exc:
             logger.warning("Storefront CMS AI fallback triggered for store %s: %s", store.id, exc)
+            if db is not None and hasattr(db, "add"):
+                record_agent_trace(
+                    db,
+                    store_id=store.id,
+                    workflow="cms_ai",
+                    provider=type(llm).__name__,
+                    model=getattr(llm, "model", None),
+                    latency_ms=int((time.time() - t0) * 1000),
+                    guardrail_status="fallback",
+                    success=False,
+                    error_summary=str(exc),
+                )
 
     patch, summary, changed_sections = _rule_based_cms_patch(
         store, products, current_config, clean_instruction

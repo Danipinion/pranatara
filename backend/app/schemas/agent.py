@@ -14,6 +14,8 @@ class AgentRunRequest(BaseModel):
 class AgentRunResponse(BaseModel):
     run_id: str
     approval_id: int
+    approval_ids: list[int] = Field(default_factory=list)
+    proposals_count: int = 1
     thread_id: str
     status: str
     process_status: str = "waiting_approval"
@@ -21,6 +23,10 @@ class AgentRunResponse(BaseModel):
     proposal_hash: str
     expires_at: datetime
     proposal: dict[str, Any]
+    proposals: list[dict[str, Any]] = Field(default_factory=list)
+    tool_calls_used: int = 0
+    guardrail_status: str = "passed"
+    critic_status: str = "passed"
 
 
 class AgentRunStatusResponse(BaseModel):
@@ -67,6 +73,49 @@ class ApprovalResponse(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class AgentEvalCaseResult(BaseModel):
+    id: str
+    title: str
+    passed: bool
+    detail: str
+
+
+class AgentEvalSuiteResponse(BaseModel):
+    total_cases: int
+    passed_cases: int
+    score_pct: int
+    ran_at: datetime
+    results: list[AgentEvalCaseResult] = Field(default_factory=list)
+
+
+class AgentTraceSummaryItem(BaseModel):
+    id: int
+    workflow: str
+    latency_ms: int
+    tokens_est: int
+    tool_calls_count: int = 0
+    retry_count: int = 0
+    guardrail_status: str
+    critic_status: str | None = None
+    success: bool
+    created_at: datetime
+
+
+class AgentObservabilityResponse(BaseModel):
+    window_days: int = 30
+    total_runs_30d: int = 0
+    approved_count_30d: int = 0
+    rejected_count_30d: int = 0
+    approval_rate_pct: float | None = None
+    avg_latency_ms: int = 0
+    total_tokens_est_30d: int = 0
+    total_tool_calls_30d: int = 0
+    guardrail_interventions_30d: int = 0
+    critic_repairs_30d: int = 0
+    memory: dict[str, Any] = Field(default_factory=dict)
+    recent_traces: list[AgentTraceSummaryItem] = Field(default_factory=list)
 
 
 class ApprovalDetailResponse(ApprovalResponse):

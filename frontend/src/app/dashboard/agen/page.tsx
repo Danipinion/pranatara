@@ -2,10 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Camera,
   CheckCircle2,
   ClipboardList,
-  MessageCircle,
   PackageSearch,
   RefreshCw,
   Send,
@@ -38,32 +36,6 @@ import {
 } from "@/lib/api";
 
 const MAX_GOAL_LENGTH = 400;
-
-const PROMO_CHANNEL_OPTIONS: {
-  value: PromoChannel;
-  label: string;
-  goalSuffix: string;
-  Icon: typeof Send;
-}[] = [
-  {
-    value: "telegram",
-    label: "Telegram",
-    goalSuffix: "untuk dikirim ke Telegram",
-    Icon: Send,
-  },
-  {
-    value: "whatsapp_draft",
-    label: "Draf WhatsApp",
-    goalSuffix: "sebagai draf pesan siap bagikan ke WhatsApp",
-    Icon: MessageCircle,
-  },
-  {
-    value: "instagram_draft",
-    label: "Draf Instagram",
-    goalSuffix: "sebagai draf caption dan ide visual untuk Instagram",
-    Icon: Camera,
-  },
-];
 
 const QUICK_ACTIONS = [
   {
@@ -140,7 +112,6 @@ export default function AgenAIPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [agentGoal, setAgentGoal] = useState("");
-  const [promoChannel, setPromoChannel] = useState<PromoChannel>("telegram");
   const [runningAgent, setRunningAgent] = useState(false);
   const [activeStepIndex, setActiveStepIndex] = useState(0);
   const [decidingId, setDecidingId] = useState<number | null>(null);
@@ -219,7 +190,7 @@ export default function AgenAIPage() {
           goalLower.includes("instagram") ||
           goalLower.includes("telegram")));
     const effectiveChannel =
-      channelOverride ?? (isPromoGoal ? promoChannel : undefined);
+      channelOverride ?? (isPromoGoal ? "telegram" : undefined);
 
     submittingRef.current = true;
     setRunningAgent(true);
@@ -242,9 +213,11 @@ export default function AgenAIPage() {
       setApprovalTab("pending");
       setActionFilter("all");
       toast.success(
-        result.approval_id
-          ? `Usulan #${result.approval_id} siap ditinjau dan menunggu persetujuan Anda.`
-          : "Agen selesai menganalisis dan mengajukan usulan baru."
+        result.proposals_count && result.proposals_count > 1
+          ? `${result.proposals_count} usulan baru siap ditinjau dan menunggu persetujuan Anda.`
+          : result.approval_id
+            ? `Usulan #${result.approval_id} siap ditinjau dan menunggu persetujuan Anda.`
+            : "Agen selesai menganalisis dan mengajukan usulan baru."
       );
       await Promise.all([loadApprovals(), refreshWorkspace()]);
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
@@ -516,44 +489,8 @@ export default function AgenAIPage() {
           </div>
         )}
 
-        {/* Kanal Target Promosi & 5 Aksi Cepat */}
+        {/* 5 Aksi Cepat */}
         <div className="space-y-4 pt-2 border-t border-[#dcd4be]">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-md border border-[#dcd4be] bg-[#fdf6e3] p-3">
-            <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-[#073642]">
-                Kanal Target untuk Tujuan Promosi
-              </p>
-              <p className="text-[11px] text-[#586e75]">
-                Dipakai saat menjalankan aksi cepat promo atau instruksi promosi.
-              </p>
-            </div>
-            <div
-              className="flex flex-wrap gap-1.5"
-              role="group"
-              aria-label="Pilih kanal target promosi"
-            >
-              {PROMO_CHANNEL_OPTIONS.map(({ value, label, Icon }) => {
-                const active = promoChannel === value;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    disabled={runningAgent || !aiConfigured || platformQuotaExhausted}
-                    onClick={() => setPromoChannel(value)}
-                    className={`min-h-11 px-3 rounded-md text-xs font-medium border inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642] ${
-                      active
-                        ? "bg-[#073642] text-[#fdf6e3] border-[#073642]"
-                        : "bg-[#fefbf3] text-[#073642] border-[#dcd4be] hover:bg-[#eee8d5]"
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <div className="space-y-2.5">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#586e75]">
               Aksi Cepat Siap Pakai
@@ -561,13 +498,9 @@ export default function AgenAIPage() {
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {QUICK_ACTIONS.map(({ id, actionHint, label, goal, Icon }) => {
                 const isPromoAction = actionHint === "promo_post";
-                const activeChannelOpt = PROMO_CHANNEL_OPTIONS.find(
-                  (opt) => opt.value === promoChannel
-                );
-                const resolvedGoal =
-                  isPromoAction && activeChannelOpt
-                    ? `${goal} ${activeChannelOpt.goalSuffix}`
-                    : goal;
+                const resolvedGoal = isPromoAction
+                  ? `${goal} untuk dikirim ke Telegram`
+                  : goal;
 
                 return (
                   <button
@@ -578,7 +511,7 @@ export default function AgenAIPage() {
                       handleRunAgent(
                         resolvedGoal,
                         actionHint,
-                        isPromoAction ? promoChannel : undefined
+                        isPromoAction ? "telegram" : undefined
                       )
                     }
                     className="min-h-11 px-4 py-2.5 rounded-lg border border-[#dcd4be] bg-[#fdf6e3] text-left text-xs sm:text-sm font-medium text-[#073642] hover:bg-[#eee8d5] disabled:opacity-50 transition-colors flex items-center gap-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
@@ -588,11 +521,6 @@ export default function AgenAIPage() {
                     </span>
                     <span className="leading-snug flex-1 min-w-0">
                       <span className="block">{label}</span>
-                      {isPromoAction && activeChannelOpt && (
-                        <span className="block text-[11px] font-normal text-[#586e75]">
-                          Kanal: {activeChannelOpt.label}
-                        </span>
-                      )}
                     </span>
                   </button>
                 );

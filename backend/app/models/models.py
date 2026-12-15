@@ -351,3 +351,42 @@ class PlatformAiDailyUsage(Base):
     usage_date_wib: Mapped[str] = mapped_column(String(10), index=True)
     used_count: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class StoreAgentMemory(Base):
+    __tablename__ = "store_agent_memories"
+    __table_args__ = (
+        UniqueConstraint("store_id", "memory_key", name="uq_store_agent_memories_store_key"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    memory_key: Mapped[str] = mapped_column(String(80), index=True)
+    memory_type: Mapped[str] = mapped_column(String(40), default="preference")
+    content: Mapped[dict] = mapped_column(JSON, default=dict)
+    confidence: Mapped[int] = mapped_column(Integer, default=70)
+    usage_count: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class AgentTraceLog(Base):
+    __tablename__ = "agent_trace_logs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    store_id: Mapped[int] = mapped_column(ForeignKey("stores.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    workflow: Mapped[str] = mapped_column(String(50), index=True)  # agent_planner | cms_ai | buyer_chat
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    input_tokens_est: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens_est: Mapped[int] = mapped_column(Integer, default=0)
+    tool_calls_count: Mapped[int] = mapped_column(Integer, default=0)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    guardrail_status: Mapped[str] = mapped_column(String(30), default="passed")  # passed | repaired | blocked | fallback
+    guardrail_notes: Mapped[list] = mapped_column(JSON, default=list)
+    critic_status: Mapped[str | None] = mapped_column(String(30), nullable=True)  # passed | repaired | warning
+    success: Mapped[bool] = mapped_column(Boolean, default=True)
+    error_summary: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
