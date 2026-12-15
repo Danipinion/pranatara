@@ -490,6 +490,9 @@ export function StoreCartDialog({
                         placeholder="08xxxxxxxxxx"
                         className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
                       />
+                      <p className="text-[11px] text-[#586e75]">
+                        Isi nomor WhatsApp agar nota pembelian otomatis dikirimkan ke chat Anda.
+                      </p>
                     </div>
                   </div>
 

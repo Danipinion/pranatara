@@ -179,6 +179,7 @@ class Order(Base):
     channel: Mapped[str] = mapped_column(String(20), default="offline", index=True)  # offline | online
     status: Mapped[str] = mapped_column(String(20), default="paid", index=True)  # pending | paid | completed | cancelled
     customer_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     gross_total: Mapped[int] = mapped_column(Integer, default=0)
     payment_method: Mapped[str | None] = mapped_column(String(80), nullable=True)

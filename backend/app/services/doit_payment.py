@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.models import AuditEvent, Order, Store, utc_now
 from app.services.web_push import trigger_push_notification_async
+from app.services.whatsapp import send_customer_order_receipt_async
 
 logger = logging.getLogger(__name__)
 
@@ -298,6 +299,13 @@ def mark_order_qris_paid(
         url="/dashboard/pesanan",
         tag=f"qris-paid-{order.id}",
     )
+    if order.customer_phone:
+        send_customer_order_receipt_async(
+            order.id,
+            event_label="Nota Pembayaran Lunas",
+            status_override="paid",
+            paid_at_override=resolved_paid_at,
+        )
     return True
 
 

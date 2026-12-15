@@ -262,6 +262,7 @@ function TransaksiPageContent() {
   const [orderChannel, setOrderChannel] = useState<OrderChannel>("offline");
   const [orderStatus, setOrderStatus] = useState<Exclude<OrderStatus, "cancelled">>("paid");
   const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
   const [orderNote, setOrderNote] = useState("");
   const [orderLines, setOrderLines] = useState<DraftOrderLine[]>([createEmptyLine()]);
   const [createError, setCreateError] = useState<string | null>(null);
@@ -350,6 +351,7 @@ function TransaksiPageContent() {
     setOrderChannel("offline");
     setOrderStatus("paid");
     setCustomerName("");
+    setCustomerPhone("");
     setOrderNote("");
     setOrderLines([createEmptyLine()]);
     setCreateError(null);
@@ -474,6 +476,7 @@ function TransaksiPageContent() {
             channel: orderChannel,
             status: orderStatus,
             customer_name: customerName.trim() || null,
+            customer_phone: customerPhone.trim() || null,
             note: orderNote.trim() || null,
             items: payloadItems,
           }),
@@ -1453,6 +1456,19 @@ function TransaksiPageContent() {
                 />
               </div>
               <div className="space-y-1.5">
+                <Label htmlFor="order-phone">Nomor WhatsApp Pembeli (Opsional)</Label>
+                <Input
+                  id="order-phone"
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="08xxxxxxxxxx"
+                  className="h-11 rounded-md bg-[#fdf6e3] border-[#dcd4be]"
+                />
+                <p className="text-[11px] text-[#586e75]">
+                  Jika diisi, nota transaksi otomatis dikirim ke WhatsApp pembeli.
+                </p>
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
                 <Label htmlFor="order-note">Catatan (Opsional)</Label>
                 <Input
                   id="order-note"

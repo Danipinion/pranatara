@@ -1,0 +1,44 @@
+[
+  {
+    "name": "pranatara_alert",
+    "language": "id",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "Notifikasi {{1}}"
+      },
+      {
+        "type": "BODY",
+        "text": "*{{1}}*\n{{2}}"
+      },
+      {
+        "type": "FOOTER",
+        "text": "Pranatara Asisten UMKM"
+      }
+    ]
+  },
+  {
+    "name": "pranatara_nota",
+    "language": "id",
+    "status": "APPROVED",
+    "category": "UTILITY",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "{{1}} - {{2}}"
+      },
+      {
+        "type": "BODY",
+        "text": "Halo {{1}}, berikut nota pesanan *{{2}}* ({{3}}):\nTanggal: {{4}}\nPembayaran: {{5}}\nRincian: {{6}}\n*Total: {{7}}*\n\nSimpan pesan ini sebagai bukti transaksi resmi Anda."
+      },
+      {
+        "type": "FOOTER",
+        "text": "Terima kasih telah berbelanja"
+      }
+    ]
+  }
+]

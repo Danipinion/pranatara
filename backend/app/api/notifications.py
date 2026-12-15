@@ -148,7 +148,7 @@ def send_test_web_push(
     )
     db.commit()
 
-    if result["sent"] == 0:
+    if result["sent"] == 0 and result.get("whatsapp_sent", 0) == 0:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Browser gagal menerima notifikasi uji coba. Silakan aktifkan ulang izin notifikasi browser.",
@@ -157,7 +157,12 @@ def send_test_web_push(
     return {
         "ok": True,
         "sent": result["sent"],
+        "whatsapp_sent": result.get("whatsapp_sent", 0),
         "failed": result["failed"],
         "removed": result["removed"],
-        "message": "Notifikasi uji coba berhasil dikirim ke perangkat Anda.",
+        "message": (
+            "Notifikasi uji coba berhasil dikirim ke browser dan WhatsApp toko."
+            if result.get("whatsapp_sent", 0) > 0
+            else "Notifikasi uji coba berhasil dikirim ke perangkat Anda."
+        ),
     }
