@@ -53,6 +53,7 @@ from app.schemas.store import (
     StoreResponse,
     StoreUpdateRequest,
 )
+from app.services.ai_provider import is_store_ai_configured, require_store_ai_configured
 from app.services.doit_payment import (
     create_doit_qris_payment,
     get_platform_doit_credentials,
@@ -636,6 +637,7 @@ def ai_assist_storefront_design(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     products = _load_public_products(store.id, db)
     base_config = dict(payload.current_config or _effective_draft_config(store))
     updated_config, summary, changed_sections, source = generate_storefront_cms_update(
@@ -643,6 +645,7 @@ def ai_assist_storefront_design(
         products=products,
         current_config=base_config,
         instruction=payload.instruction,
+        db=db,
     )
     return StorefrontAIAssistResponse(
         updated_config=updated_config,
@@ -698,6 +701,7 @@ def create_storefront_publish_proposal(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     live_config = dict(store.theme_config or {})
     draft_config = _effective_draft_config(store)
     changes = _diff_theme_configs(live_config, draft_config)
@@ -1012,8 +1016,10 @@ def get_public_store(slug: str, db: Session = Depends(get_db)):
             if p.category and p.category.strip()
         }
     )
+    store_payload = PublicStoreProfileResponse.model_validate(store)
+    store_payload.ai_enabled = is_store_ai_configured(store.id, db)
     return PublicStorefrontResponse(
-        store=PublicStoreProfileResponse.model_validate(store),
+        store=store_payload,
         products=serialized_products,
         categories=categories,
     )
@@ -1417,12 +1423,14 @@ def chat_with_public_store_assistant(
     db: Session = Depends(get_db),
 ):
     store = _get_published_store_or_404(slug, db)
+    require_store_ai_configured(store.id, db)
     products = _load_public_products(store.id, db)
     reply, suggested_ids, source = answer_buyer_question(
         store=store,
         products=products,
         message=payload.message,
         history=[{"role": m.role, "content": m.content} for m in payload.history],
+        db=db,
     )
     return PublicStoreChatResponse(
         reply=reply,

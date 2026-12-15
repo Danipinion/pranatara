@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDashboard } from "@/components/providers/DashboardContext";
+import { AiSetupBanner } from "@/components/shared/AiSetupBanner";
 import { ApprovalCard } from "@/components/shared/ApprovalCard";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -134,7 +135,7 @@ function makeIdempotencyKey(prefix: string, approvalId: number, version: number)
 }
 
 export default function AgenAIPage() {
-  const { store, refreshWorkspace } = useDashboard();
+  const { store, aiConfigured, refreshWorkspace } = useDashboard();
   const [approvals, setApprovals] = useState<AgentApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -189,6 +190,10 @@ export default function AgenAIPage() {
     actionHint?: string,
     channelOverride?: PromoChannel
   ) => {
+    if (!aiConfigured) {
+      toast.error("Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha.");
+      return;
+    }
     if (submittingRef.current || runningAgent) return;
     const goal = (goalOverride ?? agentGoal).trim();
     if (goal.length < 3) {
@@ -252,6 +257,10 @@ export default function AgenAIPage() {
     decision: "approve" | "revise" | "reject",
     reason?: string
   ) => {
+    if (decision === "revise" && !aiConfigured) {
+      toast.error("Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha.");
+      return;
+    }
     if (decidingId !== null) return;
     const version = item.proposal_version ?? 1;
     const idempotencyKey = makeIdempotencyKey(`decide-${decision}`, item.id, version);
@@ -370,6 +379,8 @@ export default function AgenAIPage() {
         </p>
       </header>
 
+      {!aiConfigured && <AiSetupBanner />}
+
       {/* Goal Input & Quick Actions */}
       <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
         <div className="space-y-2">
@@ -395,11 +406,15 @@ export default function AgenAIPage() {
             id="agent-goal-input"
             value={agentGoal}
             maxLength={MAX_GOAL_LENGTH}
-            disabled={runningAgent}
+            disabled={runningAgent || !aiConfigured}
             onChange={(e) => setAgentGoal(e.target.value)}
-            placeholder="Tulis tujuan operasional untuk toko Anda..."
+            placeholder={
+              aiConfigured
+                ? "Tulis tujuan operasional untuk toko Anda..."
+                : "Atur penyedia kecerdasan AI terlebih dahulu untuk memakai Agen AI..."
+            }
             rows={3}
-            className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 text-sm"
+            className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 text-sm disabled:opacity-60"
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
@@ -414,7 +429,7 @@ export default function AgenAIPage() {
             </p>
             <Button
               type="button"
-              disabled={runningAgent || agentGoal.trim().length < 3}
+              disabled={!aiConfigured || runningAgent || agentGoal.trim().length < 3}
               onClick={() => handleRunAgent()}
               className="min-h-11 px-6 rounded-md bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90 shrink-0"
             >
@@ -498,7 +513,7 @@ export default function AgenAIPage() {
                   <button
                     key={value}
                     type="button"
-                    disabled={runningAgent}
+                    disabled={runningAgent || !aiConfigured}
                     onClick={() => setPromoChannel(value)}
                     className={`min-h-11 px-3 rounded-md text-xs font-medium border inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642] ${
                       active
@@ -533,7 +548,7 @@ export default function AgenAIPage() {
                   <button
                     key={id}
                     type="button"
-                    disabled={runningAgent}
+                    disabled={runningAgent || !aiConfigured}
                     onClick={() =>
                       handleRunAgent(
                         resolvedGoal,

@@ -30,9 +30,35 @@ class DoitQrisIntegrationStatus(BaseModel):
     personal_qris: PersonalQrisSummary = Field(default_factory=PersonalQrisSummary)
 
 
+class AiModelOption(BaseModel):
+    id: str
+    label: str
+
+
+class AiProviderSpecResponse(BaseModel):
+    id: Literal["gemini", "claude", "openai"]
+    label: str
+    key_url: str
+    default_model: str
+    models: list[AiModelOption] = Field(default_factory=list)
+
+
+class AiAgentIntegrationStatus(BaseModel):
+    mode: Literal["platform", "custom"] = "platform"
+    platform_available: bool = False
+    platform_model: str = "gemini-2.0-flash"
+    provider: Literal["gemini", "claude", "openai"] | None = None
+    provider_label: str | None = None
+    model: str | None = None
+    masked_key: str | None = None
+    last_verified_at: datetime | None = None
+    available_providers: list[AiProviderSpecResponse] = Field(default_factory=list)
+
+
 class IntegrationsOverviewResponse(BaseModel):
     telegram: TelegramIntegrationStatus
     qris: DoitQrisIntegrationStatus
+    ai: AiAgentIntegrationStatus
 
 
 class TelegramConnectRequest(BaseModel):
@@ -131,3 +157,44 @@ class DoitQrisTestResponse(BaseModel):
     environment: str
     detail: str
     verified_at: datetime
+
+
+class AiModelsFetchRequest(BaseModel):
+    provider: Literal["gemini", "claude", "openai"]
+    api_key: str | None = Field(default=None, max_length=400)
+    use_saved_key: bool = False
+
+
+class AiModelsFetchResponse(BaseModel):
+    provider: Literal["gemini", "claude", "openai"]
+    models: list[AiModelOption] = Field(default_factory=list)
+
+
+class AiConnectRequest(BaseModel):
+    provider: Literal["gemini", "claude", "openai"]
+    api_key: str | None = Field(default=None, max_length=400)
+    model: str = Field(..., min_length=2, max_length=120)
+    use_saved_key: bool = False
+
+    @field_validator("model")
+    @classmethod
+    def clean_model(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Model AI wajib dipilih.")
+        return cleaned
+
+
+class AiTestResponse(BaseModel):
+    ok: bool
+    mode: Literal["platform", "custom"]
+    provider: str | None = None
+    model: str | None = None
+    verified_at: datetime
+    detail: str
+
+
+class AiDisconnectResponse(BaseModel):
+    disconnected: bool
+    message: str
+    ai: AiAgentIntegrationStatus

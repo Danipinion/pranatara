@@ -12,6 +12,8 @@ import {
   clearTokens,
   getAccessToken,
   getRefreshToken,
+  type AiAgentIntegrationState,
+  type IntegrationsState,
   type StoreProfile,
   type UserProfile,
 } from "@/lib/api";
@@ -72,6 +74,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [store, setStore] = useState<StoreProfile | null>(null);
+  const [aiStatus, setAiStatus] = useState<AiAgentIntegrationState | null>(null);
+  const [aiConfigured, setAiConfigured] = useState(false);
   const redirectingRef = useRef(false);
 
   const forceLogoutToLogin = useCallback(
@@ -81,6 +85,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       clearTokens();
       setUser(null);
       setStore(null);
+      setAiStatus(null);
+      setAiConfigured(false);
       setLoading(true);
       if (reason) {
         toast.info(reason);
@@ -108,8 +114,19 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       setUser(me);
 
       if (me.role === "merchant") {
-        const storeData = await apiFetch<StoreProfile>("/api/v1/stores/me", {}, true);
+        const [storeData, integrationsData] = await Promise.all([
+          apiFetch<StoreProfile>("/api/v1/stores/me", {}, true),
+          apiFetch<IntegrationsState>("/api/v1/integrations", {}, true).catch(() => null),
+        ]);
         setStore(storeData);
+        const nextAi = integrationsData?.ai ?? null;
+        setAiStatus(nextAi);
+        setAiConfigured(
+          Boolean(
+            nextAi &&
+              (nextAi.platform_available || (nextAi.mode === "custom" && nextAi.provider))
+          )
+        );
       }
       setLoading(false);
     } catch (err) {
@@ -169,7 +186,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       : 60;
 
   return (
-    <DashboardContext.Provider value={{ user, store, refreshWorkspace }}>
+    <DashboardContext.Provider value={{ user, store, aiConfigured, aiStatus, refreshWorkspace }}>
       <Suspense fallback={null}>
         <InactivityWatchdog
           timeoutMinutes={timeoutMinutes}

@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AgentApproval, AuditEvent, IntegrationConnection, Product, Store, User
+from app.services.ai_provider import is_store_ai_configured
 from app.schemas.dashboard import (
     AttentionItem,
     AuditActivityItem,
@@ -114,7 +115,7 @@ def get_dashboard_summary(
     telegram_env_ready = bool(settings.TELEGRAM_BOT_TOKEN and settings.TELEGRAM_CHANNEL_ID)
     telegram_connected = bool(telegram_conn or telegram_env_ready)
     storage_ready = bool(settings.MINIO_ENDPOINT and settings.MINIO_BUCKET)
-    agent_ready = True
+    agent_ready = is_store_ai_configured(store.id, db)
 
     store_status = "published" if store.is_published else (store.storefront_status or "draft")
 

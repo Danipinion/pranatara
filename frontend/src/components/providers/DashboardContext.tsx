@@ -1,11 +1,13 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import type { StoreProfile, UserProfile } from "@/lib/api";
+import type { AiAgentIntegrationState, StoreProfile, UserProfile } from "@/lib/api";
 
 export interface DashboardContextValue {
   user: UserProfile;
   store: StoreProfile | null;
+  aiConfigured: boolean;
+  aiStatus: AiAgentIntegrationState | null;
   refreshWorkspace: () => Promise<void>;
 }
 

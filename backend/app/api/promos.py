@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.agent.tools import execute_multichannel_promo, sync_missing_agent_promos_for_store
 from app.core.database import get_db
 from app.core.security import require_merchant
+from app.services.ai_provider import require_store_ai_configured
 from app.models.models import AgentApproval, AuditEvent, Product, PromoSchedule, Store, User, utc_now
 from app.schemas.promos import (
     PromoApprovalRequestResponse,
@@ -225,6 +226,7 @@ def update_promo(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     promo = (
         db.query(PromoSchedule)
         .options(joinedload(PromoSchedule.product))
@@ -298,6 +300,7 @@ def delete_promo(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     promo = (
         db.query(PromoSchedule)
         .filter(PromoSchedule.id == promo_id, PromoSchedule.store_id == store.id)
@@ -332,6 +335,7 @@ def request_promo_approval(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     promo = (
         db.query(PromoSchedule)
         .options(joinedload(PromoSchedule.product))
@@ -482,6 +486,7 @@ def publish_promo_direct(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     promo = (
         db.query(PromoSchedule)
         .options(joinedload(PromoSchedule.product))

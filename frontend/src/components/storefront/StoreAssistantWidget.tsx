@@ -61,6 +61,10 @@ export function StoreAssistantWidget({
     }
   }, [messages, open]);
 
+  if (store.ai_enabled === false) {
+    return null;
+  }
+
   const sendMessage = async (rawText: string) => {
     const clean = rawText.trim();
     if (!clean || sending) return;

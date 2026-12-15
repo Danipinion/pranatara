@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDashboard } from "@/components/providers/DashboardContext";
+import { AiSetupBanner } from "@/components/shared/AiSetupBanner";
 import {
   CmsInspectorPanel,
   type CmsInspectorTab,
@@ -105,7 +106,7 @@ function getStatusBadge(status: string, isPublished: boolean) {
 }
 
 export default function TokoWebPage() {
-  const { store, refreshWorkspace } = useDashboard();
+  const { store, aiConfigured, refreshWorkspace } = useDashboard();
 
   const [storefront, setStorefront] = useState<StorefrontState | null>(null);
   const [products, setProducts] = useState<ProductItem[]>([]);
@@ -683,8 +684,13 @@ export default function TokoWebPage() {
             <Button
               type="button"
               variant="outline"
-              disabled={proposingPublish || publishingDirect || savingDraft}
+              disabled={!aiConfigured || proposingPublish || publishingDirect || savingDraft}
               onClick={handleProposePublish}
+              title={
+                !aiConfigured
+                  ? "Atur kecerdasan AI terlebih dahulu di Pengaturan Usaha"
+                  : undefined
+              }
               className="min-h-10 whitespace-nowrap rounded-md border-[#073642]/30 bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs px-3.5"
             >
               {proposingPublish ? (
@@ -759,6 +765,8 @@ export default function TokoWebPage() {
         )}
       </section>
 
+      {!aiConfigured && <AiSetupBanner />}
+
       {/* Main WordPress-style Visual CMS Workspace */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         {/* Left: Inspector Panel (hidden when canvas is expanded full width) */}
@@ -783,6 +791,7 @@ export default function TokoWebPage() {
               checkingSlug={checkingSlug}
               slugStatus={slugStatus}
               uploadingBanner={uploadingBanner}
+              aiConfigured={aiConfigured}
               onUploadBanner={handleUploadBanner}
               onRemoveBanner={handleRemoveBanner}
               aiInstruction={aiInstruction}

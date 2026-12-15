@@ -2,7 +2,6 @@ import json
 import re
 from typing import Any, Literal, TypedDict
 
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
@@ -17,8 +16,8 @@ from app.agent.tools import (
     execute_sales_insight,
     fetch_store_context,
 )
-from app.core.config import settings
 from app.core.database import SessionLocal
+from app.services.ai_provider import build_store_llm
 
 ALLOWED_ACTION_TYPES = {"publish_store", "promo_post", "restock_po", "po_draft", "sales_insight"}
 
@@ -175,16 +174,8 @@ def _detect_action_type(goal: str, context: dict[str, Any], action_hint: str | N
     return "promo_post"
 
 
-def _build_llm() -> ChatGoogleGenerativeAI | None:
-    if not settings.GEMINI_API_KEY:
-        return None
-    return ChatGoogleGenerativeAI(
-        model="gemini-2.0-flash",
-        google_api_key=settings.GEMINI_API_KEY,
-        temperature=0.25,
-        timeout=20,
-        max_retries=1,
-    )
+def _build_llm(store_id: int | None = None) -> Any | None:
+    return build_store_llm(store_id=store_id, temperature=0.25, timeout=20)
 
 
 def _select_promo_candidate(
@@ -1074,7 +1065,7 @@ def planner_node(state: AgentState) -> dict[str, Any]:
         scheduled_at=scheduled_at,
     )
 
-    llm = _build_llm()
+    llm = _build_llm(state["store_id"])
     if llm:
         rejection_block = ""
         if rejection_reason:

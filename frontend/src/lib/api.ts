@@ -460,9 +460,37 @@ export interface DoitQrisIntegrationState {
   personal_qris: PersonalQrisSummary;
 }
 
+export type AiProviderId = "gemini" | "claude" | "openai";
+
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiProviderSpec {
+  id: AiProviderId;
+  label: string;
+  key_url: string;
+  default_model: string;
+  models: AiModelOption[];
+}
+
+export interface AiAgentIntegrationState {
+  mode: "platform" | "custom";
+  platform_available: boolean;
+  platform_model: string;
+  provider: AiProviderId | null;
+  provider_label: string | null;
+  model: string | null;
+  masked_key: string | null;
+  last_verified_at: string | null;
+  available_providers: AiProviderSpec[];
+}
+
 export interface IntegrationsState {
   telegram: TelegramIntegrationState;
   qris: DoitQrisIntegrationState;
+  ai: AiAgentIntegrationState;
 }
 
 export interface SessionItem {
@@ -706,6 +734,7 @@ export interface PublicStoreProfile {
   ai_extra_notes: string | null;
   theme_config: Record<string, unknown>;
   last_published_at: string | null;
+  ai_enabled?: boolean;
 }
 
 export interface PublicStorefrontData {

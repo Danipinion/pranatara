@@ -25,6 +25,7 @@ import {
   SettingsSidebarLayout,
   type SettingsCategoryItem,
 } from "@/components/settings/SettingsSidebarLayout";
+import { AiProviderIntegrationCard } from "@/components/settings/AiProviderIntegrationCard";
 import { QrisIntegrationCard } from "@/components/settings/QrisIntegrationCard";
 import { TelegramConnectDialog } from "@/components/settings/TelegramConnectDialog";
 import { Alert } from "@/components/ui/alert";
@@ -156,7 +157,7 @@ const STORE_CATEGORIES: SettingsCategoryItem<StoreCategory>[] = [
   {
     id: "integrasi",
     label: "Integrasi",
-    description: "Telegram & pembayaran QRIS",
+    description: "AI, QRIS, & Telegram",
     Icon: Send,
   },
 ];
@@ -498,6 +499,15 @@ export function StoreSettingsTab({
     >
       {activeCategory === "integrasi" ? (
         <div className="space-y-6">
+          <AiProviderIntegrationCard
+            ai={integrations?.ai}
+            loading={loadingIntegrations}
+            onRefresh={async () => {
+              await loadIntegrations();
+              await onUpdated();
+            }}
+          />
+
           <QrisIntegrationCard
             qris={qris}
             loading={loadingIntegrations}

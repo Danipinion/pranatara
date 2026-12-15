@@ -2,10 +2,10 @@ import logging
 import re
 from typing import Any
 
-from langchain_google_genai import ChatGoogleGenerativeAI
+from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models.models import Product, Store
+from app.services.ai_provider import build_store_llm
 
 logger = logging.getLogger(__name__)
 
@@ -90,16 +90,6 @@ def _find_matching_products(message: str, products: list[Product], limit: int = 
 
     scored.sort(key=lambda pair: (pair[0], pair[1].stock > 0, pair[1].sales_count), reverse=True)
     return [p for _, p in scored[:limit]]
-
-
-def _is_valid_gemini_key() -> bool:
-    key = (settings.GEMINI_API_KEY or "").strip()
-    if not key or len(key) < 12:
-        return False
-    lowered = key.lower()
-    if "your_" in lowered or "placeholder" in lowered or "changeme" in lowered:
-        return False
-    return True
 
 
 def _build_store_prompt_context(store: Store, products: list[Product]) -> str:
@@ -268,19 +258,14 @@ def answer_buyer_question(
     products: list[Product],
     message: str,
     history: list[dict[str, str]] | None = None,
+    db: Session | None = None,
 ) -> tuple[str, list[int], str]:
     clean_message = message.strip()
     matched_products = _find_matching_products(clean_message, products, limit=3)
 
-    if _is_valid_gemini_key():
+    llm = build_store_llm(store_id=store.id, db=db, temperature=0.25, timeout=15)
+    if llm is not None:
         try:
-            llm = ChatGoogleGenerativeAI(
-                model="gemini-2.0-flash",
-                google_api_key=settings.GEMINI_API_KEY,
-                temperature=0.25,
-                timeout=15,
-                max_retries=1,
-            )
             tone_rule = TONE_INSTRUCTIONS.get(store.promo_tone or "santai", TONE_INSTRUCTIONS["santai"])
             context_block = _build_store_prompt_context(store, products)
 

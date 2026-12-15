@@ -216,6 +216,7 @@ class PublicStoreProfileResponse(BaseModel):
     ai_extra_notes: str | None = None
     theme_config: dict[str, Any] = Field(default_factory=dict)
     last_published_at: datetime | None = None
+    ai_enabled: bool = False
 
     @field_validator("ai_payment_methods", "ai_delivery_options", mode="before")
     @classmethod

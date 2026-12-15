@@ -71,6 +71,7 @@ interface CmsInspectorPanelProps {
   onRemoveBanner: () => void;
   aiInstruction: string;
   onAiInstructionChange: (val: string) => void;
+  aiConfigured?: boolean;
   aiLoading: boolean;
   aiLastSummary: string | null;
   canUndoAi: boolean;
@@ -96,6 +97,7 @@ export function CmsInspectorPanel({
   onRemoveBanner,
   aiInstruction,
   onAiInstructionChange,
+  aiConfigured = true,
   aiLoading,
   aiLastSummary,
   canUndoAi,
@@ -1110,19 +1112,39 @@ export function CmsInspectorPanel({
             </div>
 
             <div className="space-y-2">
+              {!aiConfigured && (
+                <div className="rounded-md border border-[#856400]/35 bg-[#856400]/10 p-3 text-xs text-[#073642] space-y-1">
+                  <p className="font-semibold">Kolaborasi AI belum aktif</p>
+                  <p className="text-[11px] text-[#586e75]">
+                    Atur penyedia AI terlebih dahulu di{" "}
+                    <a
+                      href="/dashboard/pengaturan?tab=usaha&kategori=integrasi"
+                      className="font-semibold text-[#b54012] underline"
+                    >
+                      Pengaturan Usaha
+                    </a>
+                    . Anda tetap dapat mengedit seluruh bagian desain secara manual di tab Blok &amp; Tampilan.
+                  </p>
+                </div>
+              )}
               <Label htmlFor="cms-ai-prompt">Arahan Desain untuk AI</Label>
               <Textarea
                 id="cms-ai-prompt"
                 rows={3}
+                disabled={!aiConfigured || aiLoading}
                 value={aiInstruction}
                 onChange={(e) => onAiInstructionChange(e.target.value)}
-                placeholder="Tulis gaya, warna, atau blok yang diinginkan..."
-                className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 text-xs"
+                placeholder={
+                  aiConfigured
+                    ? "Tulis gaya, warna, atau blok yang diinginkan..."
+                    : "Atur penyedia AI terlebih dahulu untuk memberi instruksi desain..."
+                }
+                className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 text-xs disabled:opacity-60"
               />
               <div className="flex gap-2">
                 <Button
                   type="button"
-                  disabled={aiLoading || aiInstruction.trim().length < 3}
+                  disabled={!aiConfigured || aiLoading || aiInstruction.trim().length < 3}
                   onClick={() => onRunAiAssist()}
                   className="min-h-10 flex-1 rounded-md bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90 text-xs"
                 >
@@ -1168,7 +1190,7 @@ export function CmsInspectorPanel({
                   <button
                     key={idea}
                     type="button"
-                    disabled={aiLoading}
+                    disabled={!aiConfigured || aiLoading}
                     onClick={() => onRunAiAssist(idea)}
                     className="w-full rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 py-2 text-left text-xs text-[#073642] hover:bg-[#eee8d5] disabled:opacity-50"
                   >

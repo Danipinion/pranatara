@@ -11,6 +11,14 @@ from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AuditEvent, IntegrationConnection, Store, User
 from app.schemas.integrations import (
+    AiAgentIntegrationStatus,
+    AiConnectRequest,
+    AiDisconnectResponse,
+    AiModelOption,
+    AiModelsFetchRequest,
+    AiModelsFetchResponse,
+    AiProviderSpecResponse,
+    AiTestResponse,
     DoitQrisIntegrationStatus,
     DoitQrisTestResponse,
     DoitQrisToggleRequest,
@@ -26,6 +34,14 @@ from app.schemas.integrations import (
     TelegramDisconnectResponse,
     TelegramIntegrationStatus,
     TelegramTestResponse,
+)
+from app.services.ai_provider import (
+    AI_PROVIDER_SPECS,
+    DEFAULT_PLATFORM_GEMINI_MODEL,
+    fetch_provider_models,
+    is_valid_platform_gemini_key,
+    mask_api_key,
+    test_provider_connection,
 )
 from app.services.doit_payment import (
     get_platform_doit_credentials,
@@ -208,6 +224,61 @@ def _build_qris_status(store: Store) -> DoitQrisIntegrationStatus:
     )
 
 
+def _build_ai_provider_catalog() -> list[AiProviderSpecResponse]:
+    return [
+        AiProviderSpecResponse(
+            id=spec.id,  # type: ignore[arg-type]
+            label=spec.label,
+            key_url=spec.key_url,
+            default_model=spec.default_model,
+            models=[AiModelOption(id=mid, label=mlabel) for mid, mlabel in spec.models],
+        )
+        for spec in AI_PROVIDER_SPECS.values()
+    ]
+
+
+def _build_ai_status(store: Store, db: Session) -> AiAgentIntegrationStatus:
+    platform_available = is_valid_platform_gemini_key()
+    conn = (
+        db.query(IntegrationConnection)
+        .filter(
+            IntegrationConnection.store_id == store.id,
+            IntegrationConnection.provider == "ai_agent",
+            IntegrationConnection.is_connected.is_(True),
+        )
+        .first()
+    )
+    catalog = _build_ai_provider_catalog()
+
+    if conn and conn.encrypted_token and conn.channel_label in AI_PROVIDER_SPECS:
+        raw_key = decrypt_integration_token(conn.encrypted_token)
+        if raw_key:
+            spec = AI_PROVIDER_SPECS[conn.channel_label]
+            return AiAgentIntegrationStatus(
+                mode="custom",
+                platform_available=platform_available,
+                platform_model=DEFAULT_PLATFORM_GEMINI_MODEL,
+                provider=spec.id,  # type: ignore[arg-type]
+                provider_label=spec.label,
+                model=(conn.channel_id or "").strip() or spec.default_model,
+                masked_key=mask_api_key(raw_key),
+                last_verified_at=conn.last_verified_at,
+                available_providers=catalog,
+            )
+
+    return AiAgentIntegrationStatus(
+        mode="platform",
+        platform_available=platform_available,
+        platform_model=DEFAULT_PLATFORM_GEMINI_MODEL,
+        provider=None,
+        provider_label=None,
+        model=None,
+        masked_key=None,
+        last_verified_at=None,
+        available_providers=catalog,
+    )
+
+
 @router.get("", response_model=IntegrationsOverviewResponse)
 def get_integrations_overview(
     user: User = Depends(require_merchant),
@@ -217,6 +288,7 @@ def get_integrations_overview(
     return IntegrationsOverviewResponse(
         telegram=_build_telegram_status(store, db),
         qris=_build_qris_status(store),
+        ai=_build_ai_status(store, db),
     )
 
 
@@ -718,4 +790,222 @@ def test_qris_connection(
         environment=env_name,
         detail=detail,
         verified_at=now,
+    )
+
+
+@router.post("/ai/models", response_model=AiModelsFetchResponse)
+def list_ai_provider_models(
+    payload: AiModelsFetchRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    raw_key = (payload.api_key or "").strip()
+
+    if not raw_key and payload.use_saved_key:
+        conn = (
+            db.query(IntegrationConnection)
+            .filter(
+                IntegrationConnection.store_id == store.id,
+                IntegrationConnection.provider == "ai_agent",
+                IntegrationConnection.is_connected.is_(True),
+            )
+            .first()
+        )
+        if conn and conn.channel_label == payload.provider and conn.encrypted_token:
+            raw_key = decrypt_integration_token(conn.encrypted_token) or ""
+
+    if not raw_key:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Masukkan kunci akses (API Key) terlebih dahulu.",
+        )
+
+    models = fetch_provider_models(payload.provider, raw_key)
+    return AiModelsFetchResponse(
+        provider=payload.provider,
+        models=[AiModelOption(id=m["id"], label=m["label"]) for m in models],
+    )
+
+
+@router.post("/ai", response_model=AiAgentIntegrationStatus)
+def connect_ai_provider(
+    payload: AiConnectRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    spec = AI_PROVIDER_SPECS[payload.provider]
+
+    conn = (
+        db.query(IntegrationConnection)
+        .filter(
+            IntegrationConnection.store_id == store.id,
+            IntegrationConnection.provider == "ai_agent",
+        )
+        .first()
+    )
+
+    raw_key = (payload.api_key or "").strip()
+    if not raw_key and payload.use_saved_key:
+        if conn and conn.is_connected and conn.channel_label == payload.provider and conn.encrypted_token:
+            raw_key = decrypt_integration_token(conn.encrypted_token) or ""
+
+    if len(raw_key) < 10:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Masukkan kunci akses {spec.label} yang valid.",
+        )
+
+    detail = test_provider_connection(
+        provider=payload.provider,
+        api_key=raw_key,
+        model=payload.model,
+    )
+    now = datetime.now(timezone.utc)
+    encrypted = encrypt_integration_token(raw_key)
+
+    if conn is None:
+        conn = IntegrationConnection(
+            store_id=store.id,
+            provider="ai_agent",
+            is_connected=True,
+            channel_label=payload.provider,
+            channel_id=payload.model,
+            encrypted_token=encrypted,
+            last_verified_at=now,
+        )
+        db.add(conn)
+    else:
+        conn.is_connected = True
+        conn.channel_label = payload.provider
+        conn.channel_id = payload.model
+        conn.encrypted_token = encrypted
+        conn.last_verified_at = now
+        conn.updated_at = now
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="integration_connected",
+        summary=f"Menghubungkan Agen AI dengan {spec.label} ({payload.model})",
+        metadata={"provider": payload.provider, "model": payload.model, "detail": detail},
+    )
+    db.commit()
+    return _build_ai_status(store, db)
+
+
+@router.post("/ai/test", response_model=AiTestResponse)
+def test_active_ai_provider(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    conn = (
+        db.query(IntegrationConnection)
+        .filter(
+            IntegrationConnection.store_id == store.id,
+            IntegrationConnection.provider == "ai_agent",
+            IntegrationConnection.is_connected.is_(True),
+        )
+        .first()
+    )
+    now = datetime.now(timezone.utc)
+
+    if conn and conn.encrypted_token and conn.channel_label in AI_PROVIDER_SPECS:
+        raw_key = decrypt_integration_token(conn.encrypted_token)
+        if not raw_key:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Kunci akses AI tersimpan tidak terbaca. Silakan simpan ulang kunci Anda.",
+            )
+        spec = AI_PROVIDER_SPECS[conn.channel_label]
+        chosen_model = (conn.channel_id or "").strip() or spec.default_model
+        detail = test_provider_connection(
+            provider=spec.id,
+            api_key=raw_key,
+            model=chosen_model,
+        )
+        conn.last_verified_at = now
+        conn.updated_at = now
+        mode: str = "custom"
+        provider_name: str | None = spec.id
+        model_name: str | None = chosen_model
+    elif is_valid_platform_gemini_key():
+        detail = test_provider_connection(
+            provider="gemini",
+            api_key=settings.GEMINI_API_KEY,
+            model=DEFAULT_PLATFORM_GEMINI_MODEL,
+        )
+        mode = "platform"
+        provider_name = "gemini"
+        model_name = DEFAULT_PLATFORM_GEMINI_MODEL
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Belum ada penyedia AI yang aktif. Pilih salah satu dari Gemini, Claude, atau ChatGPT.",
+        )
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="integration_tested",
+        summary=f"Uji koneksi Agen AI berhasil ({model_name})",
+        metadata={"provider": provider_name, "model": model_name, "mode": mode},
+    )
+    db.commit()
+
+    return AiTestResponse(
+        ok=True,
+        mode=mode,  # type: ignore[arg-type]
+        provider=provider_name,
+        model=model_name,
+        verified_at=now,
+        detail=detail,
+    )
+
+
+@router.delete("/ai", response_model=AiDisconnectResponse)
+def disconnect_ai_provider(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    conn = (
+        db.query(IntegrationConnection)
+        .filter(
+            IntegrationConnection.store_id == store.id,
+            IntegrationConnection.provider == "ai_agent",
+        )
+        .first()
+    )
+    if conn:
+        conn.is_connected = False
+        conn.encrypted_token = None
+        conn.channel_label = None
+        conn.channel_id = None
+        conn.last_verified_at = None
+        conn.updated_at = datetime.now(timezone.utc)
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="integration_disconnected",
+        summary="Melepas penyedia AI pribadi dan kembali ke pengaturan default",
+        metadata={"provider": "ai_agent"},
+    )
+    db.commit()
+
+    ai_status = _build_ai_status(store, db)
+    return AiDisconnectResponse(
+        disconnected=True,
+        message=(
+            "Penyedia AI pribadi dilepas. Agen kembali memakai AI bawaan platform."
+            if ai_status.platform_available
+            else "Penyedia AI pribadi berhasil dilepas."
+        ),
+        ai=ai_status,
     )

@@ -32,6 +32,7 @@ import {
   YAxis,
 } from "recharts";
 import { useDashboard } from "@/components/providers/DashboardContext";
+import { AiSetupBanner } from "@/components/shared/AiSetupBanner";
 import { ChannelMetricCard, SparklineMetricCard } from "@/components/shared/MetricCards";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -209,7 +210,7 @@ function RingkasanSkeleton() {
 }
 
 export default function RingkasanPage() {
-  const { user, store } = useDashboard();
+  const { user, store, aiConfigured } = useDashboard();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -363,6 +364,8 @@ export default function RingkasanPage() {
           </Link>
         </div>
       </header>
+
+      {!aiConfigured && <AiSetupBanner />}
 
       {/* Primary Metric Cards */}
       <section aria-label="Metrik utama usaha" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -863,12 +866,12 @@ export default function RingkasanPage() {
               <Badge
                 variant="outline"
                 className={
-                  summary.integrations_status.agent_ready
+                  summary.integrations_status.agent_ready && aiConfigured
                     ? "rounded-md bg-[#596b00]/15 text-[#596b00] border-[#596b00]/30 shrink-0"
-                    : "rounded-md bg-[#be2523]/15 text-[#be2523] border-[#be2523]/30 shrink-0"
+                    : "rounded-md bg-[#856400]/15 text-[#856400] border-[#856400]/30 shrink-0"
                 }
               >
-                {summary.integrations_status.agent_ready ? "Siap" : "Gangguan"}
+                {summary.integrations_status.agent_ready && aiConfigured ? "Siap" : "Belum Diatur"}
               </Badge>
             </div>
           </div>
@@ -914,6 +917,30 @@ export default function RingkasanPage() {
             },
           ].map((card) => {
             const Icon = card.icon;
+            const agentLocked = card.href === "/dashboard/agen" && !aiConfigured;
+            if (agentLocked) {
+              return (
+                <div
+                  key={card.href}
+                  aria-disabled="true"
+                  className="rounded-lg border border-dashed border-[#dcd4be] bg-[#fefbf3]/60 p-5 flex flex-col justify-between gap-4 opacity-75"
+                >
+                  <div className="space-y-2">
+                    <Icon className="h-5 w-5 text-[#586e75]" />
+                    <p className="text-sm font-semibold text-[#073642]">{card.title}</p>
+                    <p className="text-xs text-[#586e75] leading-relaxed">
+                      Nonaktif sampai penyedia kecerdasan AI dipilih.
+                    </p>
+                  </div>
+                  <Link
+                    href="/dashboard/pengaturan?tab=usaha&kategori=integrasi"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#b54012] hover:underline"
+                  >
+                    Atur Kecerdasan AI <ArrowRight className="h-3.5 w-3.5" />
+                  </Link>
+                </div>
+              );
+            }
             return (
               <Link
                 key={card.href}
