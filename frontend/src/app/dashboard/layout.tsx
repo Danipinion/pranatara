@@ -76,6 +76,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [store, setStore] = useState<StoreProfile | null>(null);
   const [aiStatus, setAiStatus] = useState<AiAgentIntegrationState | null>(null);
   const [aiConfigured, setAiConfigured] = useState(false);
+  const [platformQuotaExhausted, setPlatformQuotaExhausted] = useState(false);
   const redirectingRef = useRef(false);
 
   const forceLogoutToLogin = useCallback(
@@ -87,6 +88,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       setStore(null);
       setAiStatus(null);
       setAiConfigured(false);
+      setPlatformQuotaExhausted(false);
       setLoading(true);
       if (reason) {
         toast.info(reason);
@@ -125,6 +127,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           Boolean(
             nextAi &&
               (nextAi.platform_available || (nextAi.mode === "custom" && nextAi.provider))
+          )
+        );
+        setPlatformQuotaExhausted(
+          Boolean(
+            nextAi &&
+              nextAi.mode === "platform" &&
+              nextAi.platform_available &&
+              (nextAi.platform_quota_remaining ?? 10) <= 0
           )
         );
       }
@@ -186,7 +196,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       : 60;
 
   return (
-    <DashboardContext.Provider value={{ user, store, aiConfigured, aiStatus, refreshWorkspace }}>
+    <DashboardContext.Provider
+      value={{
+        user,
+        store,
+        aiConfigured,
+        platformQuotaExhausted,
+        aiStatus,
+        refreshWorkspace,
+      }}
+    >
       <Suspense fallback={null}>
         <InactivityWatchdog
           timeoutMinutes={timeoutMinutes}

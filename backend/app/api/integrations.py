@@ -37,8 +37,10 @@ from app.schemas.integrations import (
 )
 from app.services.ai_provider import (
     AI_PROVIDER_SPECS,
-    DEFAULT_PLATFORM_GEMINI_MODEL,
     fetch_provider_models,
+    get_platform_ai_quota_status,
+    get_platform_gemini_model,
+    get_platform_gemini_thinking_level,
     is_valid_platform_gemini_key,
     mask_api_key,
     test_provider_connection,
@@ -239,6 +241,11 @@ def _build_ai_provider_catalog() -> list[AiProviderSpecResponse]:
 
 def _build_ai_status(store: Store, db: Session) -> AiAgentIntegrationStatus:
     platform_available = is_valid_platform_gemini_key()
+    quota_limit, quota_used, quota_remaining, quota_reset_at = get_platform_ai_quota_status(
+        user_id=store.user_id,
+        store_id=store.id,
+        db=db,
+    )
     conn = (
         db.query(IntegrationConnection)
         .filter(
@@ -257,7 +264,11 @@ def _build_ai_status(store: Store, db: Session) -> AiAgentIntegrationStatus:
             return AiAgentIntegrationStatus(
                 mode="custom",
                 platform_available=platform_available,
-                platform_model=DEFAULT_PLATFORM_GEMINI_MODEL,
+                platform_model="",
+                platform_quota_limit=quota_limit,
+                platform_quota_used=quota_used,
+                platform_quota_remaining=quota_remaining,
+                platform_quota_reset_at=quota_reset_at,
                 provider=spec.id,  # type: ignore[arg-type]
                 provider_label=spec.label,
                 model=(conn.channel_id or "").strip() or spec.default_model,
@@ -269,7 +280,11 @@ def _build_ai_status(store: Store, db: Session) -> AiAgentIntegrationStatus:
     return AiAgentIntegrationStatus(
         mode="platform",
         platform_available=platform_available,
-        platform_model=DEFAULT_PLATFORM_GEMINI_MODEL,
+        platform_model="",
+        platform_quota_limit=quota_limit,
+        platform_quota_used=quota_used,
+        platform_quota_remaining=quota_remaining,
+        platform_quota_reset_at=quota_reset_at,
         provider=None,
         provider_label=None,
         model=None,
@@ -933,14 +948,18 @@ def test_active_ai_provider(
         provider_name: str | None = spec.id
         model_name: str | None = chosen_model
     elif is_valid_platform_gemini_key():
+        platform_model = get_platform_gemini_model()
         detail = test_provider_connection(
             provider="gemini",
-            api_key=settings.GEMINI_API_KEY,
-            model=DEFAULT_PLATFORM_GEMINI_MODEL,
+            api_key=settings.GEMINI_API_KEY.strip(),
+            model=platform_model,
+            thinking_level=get_platform_gemini_thinking_level(),
+            fallback_models=("gemini-flash-latest", "gemini-2.5-flash"),
+            public_platform_mode=True,
         )
         mode = "platform"
-        provider_name = "gemini"
-        model_name = DEFAULT_PLATFORM_GEMINI_MODEL
+        provider_name = None
+        model_name = None
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -952,7 +971,11 @@ def test_active_ai_provider(
         store_id=store.id,
         actor_user_id=user.id,
         event_type="integration_tested",
-        summary=f"Uji koneksi Agen AI berhasil ({model_name})",
+        summary=(
+            f"Uji koneksi Agen AI berhasil ({model_name})"
+            if mode == "custom" and model_name
+            else "Uji koneksi AI bawaan platform berhasil"
+        ),
         metadata={"provider": provider_name, "model": model_name, "mode": mode},
     )
     db.commit()

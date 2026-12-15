@@ -1,22 +1,54 @@
 from dataclasses import dataclass
+from datetime import datetime, time as dt_time, timedelta, timezone
 import logging
+import time
 from typing import Any
 
 import httpx
 from fastapi import HTTPException, status
 from langchain_core.messages import AIMessage
-from langchain_google_genai import ChatGoogleGenerativeAI
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.crypto import decrypt_integration_token
 from app.core.database import SessionLocal
-from app.models.models import IntegrationConnection
+from app.models.models import IntegrationConnection, PlatformAiDailyUsage, Store, utc_now
 
 logger = logging.getLogger(__name__)
 
 VALID_AI_PROVIDERS = ("gemini", "claude", "openai")
-DEFAULT_PLATFORM_GEMINI_MODEL = "gemini-2.0-flash"
+DEFAULT_PLATFORM_GEMINI_MODEL = "gemini-4-hydrogen"
+DEFAULT_PLATFORM_GEMINI_THINKING_LEVEL = "low"
+WIB_TZ = timezone(timedelta(hours=7))
+
+
+def get_platform_gemini_model() -> str:
+    return (settings.PLATFORM_AI_MODEL or "").strip() or DEFAULT_PLATFORM_GEMINI_MODEL
+
+
+def get_platform_gemini_thinking_level() -> str | None:
+    raw = (settings.PLATFORM_AI_THINKING_LEVEL or "").strip().lower()
+    if raw in ("minimal", "low", "medium", "high"):
+        return raw
+    return DEFAULT_PLATFORM_GEMINI_THINKING_LEVEL
+
+
+def get_platform_daily_quota_limit() -> int:
+    try:
+        return max(1, int(settings.PLATFORM_AI_DAILY_QUOTA))
+    except (TypeError, ValueError):
+        return 10
+
+
+def get_wib_today_str() -> str:
+    return utc_now().astimezone(WIB_TZ).strftime("%Y-%m-%d")
+
+
+def get_next_wib_midnight_utc() -> datetime:
+    now_wib = utc_now().astimezone(WIB_TZ)
+    next_date = now_wib.date() + timedelta(days=1)
+    return datetime.combine(next_date, dt_time(0, 0, 0), tzinfo=WIB_TZ).astimezone(timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -33,12 +65,13 @@ AI_PROVIDER_SPECS: dict[str, ProviderSpec] = {
         id="gemini",
         label="Google Gemini",
         key_url="https://aistudio.google.com/apikey",
-        default_model="gemini-2.5-flash",
+        default_model="gemini-4-hydrogen",
         models=(
-            ("gemini-2.5-flash", "Gemini 2.5 Flash (Cepat & Hemat)"),
+            ("gemini-4-hydrogen", "Gemini 4 Hydrogen (Cepat & Hemat)"),
+            ("gemini-flash-latest", "Gemini Flash Latest"),
+            ("gemini-2.5-flash", "Gemini 2.5 Flash"),
             ("gemini-2.5-pro", "Gemini 2.5 Pro (Analisis Mendalam)"),
             ("gemini-2.0-flash", "Gemini 2.0 Flash"),
-            ("gemini-2.0-flash-lite", "Gemini 2.0 Flash Lite"),
         ),
     ),
     "claude": ProviderSpec(
@@ -163,7 +196,7 @@ class AnthropicChatClient:
         if system_prompt:
             body["system"] = system_prompt
 
-        with httpx.Client(timeout=float(self.timeout)) as client:
+        with httpx.Client(timeout=httpx.Timeout(float(self.timeout), connect=10.0)) as client:
             resp = client.post(
                 "https://api.anthropic.com/v1/messages",
                 headers={
@@ -214,7 +247,7 @@ class OpenAIChatClient:
         if not lower_model.startswith(("o1", "o3", "o4", "gpt-5")):
             body["temperature"] = self.temperature
 
-        with httpx.Client(timeout=float(self.timeout)) as client:
+        with httpx.Client(timeout=httpx.Timeout(float(self.timeout), connect=10.0)) as client:
             resp = client.post(
                 "https://api.openai.com/v1/chat/completions",
                 headers={
@@ -238,21 +271,133 @@ class OpenAIChatClient:
         return AIMessage(content=content)
 
 
+class GeminiRestChatClient:
+    """LangChain-compatible REST client for Google Gemini using X-goog-api-key and optional thinkingLevel."""
+
+    def __init__(
+        self,
+        *,
+        model: str,
+        api_key: str,
+        temperature: float = 0.25,
+        timeout: int = 25,
+        thinking_level: str | None = None,
+        fallback_models: tuple[str, ...] = (),
+    ):
+        self.model = model
+        self.api_key = api_key
+        self.temperature = temperature
+        self.timeout = timeout
+        self.thinking_level = thinking_level
+        self.fallback_models = fallback_models
+
+    def invoke(self, messages: Any) -> AIMessage:
+        system_prompt, chat_messages = _normalize_messages(messages)
+        contents = [
+            {
+                "role": "model" if m["role"] == "assistant" else "user",
+                "parts": [{"text": m["content"]}],
+            }
+            for m in chat_messages
+        ]
+
+        def _build_body(include_thinking: bool) -> dict[str, Any]:
+            gen_cfg: dict[str, Any] = {"temperature": self.temperature}
+            if include_thinking and self.thinking_level:
+                gen_cfg["thinkingConfig"] = {"thinkingLevel": self.thinking_level}
+            payload: dict[str, Any] = {
+                "contents": contents,
+                "generationConfig": gen_cfg,
+            }
+            if system_prompt:
+                payload["systemInstruction"] = {"parts": [{"text": system_prompt}]}
+            return payload
+
+        headers = {
+            "Content-Type": "application/json",
+            "X-goog-api-key": self.api_key,
+        }
+
+        candidate_models = [self.model, *[m for m in self.fallback_models if m != self.model]]
+        last_error: Exception | None = None
+        last_resp: httpx.Response | None = None
+
+        with httpx.Client(timeout=httpx.Timeout(float(self.timeout), connect=10.0)) as client:
+            for model_idx, model_name in enumerate(candidate_models):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent"
+                max_attempts = 2 if model_idx == 0 else 1
+                for attempt in range(max_attempts):
+                    try:
+                        resp = client.post(
+                            url,
+                            headers=headers,
+                            json=_build_body(bool(self.thinking_level)),
+                        )
+                        if resp.status_code == 400 and self.thinking_level and "thinking" in resp.text.lower():
+                            resp = client.post(url, headers=headers, json=_build_body(False))
+
+                        if resp.status_code < 400:
+                            data = resp.json()
+                            candidates = data.get("candidates") or []
+                            parts: list[str] = []
+                            if candidates and isinstance(candidates[0], dict):
+                                content_obj = candidates[0].get("content") or {}
+                                for part in content_obj.get("parts") or []:
+                                    if not isinstance(part, dict):
+                                        continue
+                                    if part.get("thought") is True:
+                                        continue
+                                    txt = part.get("text")
+                                    if isinstance(txt, str) and txt:
+                                        parts.append(txt)
+                            return AIMessage(content="".join(parts).strip())
+
+                        last_resp = resp
+                        if resp.status_code in (429, 500, 502, 503, 504):
+                            if attempt + 1 < max_attempts:
+                                time.sleep(0.7)
+                                continue
+                            break  # Try next fallback model if available
+                        raise RuntimeError(
+                            f"Gemini API error ({resp.status_code}): {_sanitize_error(resp.text, self.api_key)}"
+                        )
+                    except (httpx.TimeoutException, httpx.RequestError) as exc:
+                        last_error = exc
+                        if attempt + 1 < max_attempts:
+                            time.sleep(0.5)
+                            continue
+                        break  # Try next fallback model if available
+
+        if last_resp is not None:
+            raise RuntimeError(
+                f"Gemini API error ({last_resp.status_code}): {_sanitize_error(last_resp.text, self.api_key)}"
+            )
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("Gemini API tidak merespons.")
+
+
 def instantiate_provider_llm(
     *,
     provider: str,
     api_key: str,
     model: str,
     temperature: float = 0.25,
-    timeout: int = 20,
+    timeout: int = 25,
+    thinking_level: str | None = None,
+    fallback_models: tuple[str, ...] = (),
 ) -> Any:
     if provider == "gemini":
-        return ChatGoogleGenerativeAI(
+        effective_thinking = thinking_level
+        if effective_thinking is None and model.strip().lower().startswith(("gemini-4", "gemini-3")):
+            effective_thinking = DEFAULT_PLATFORM_GEMINI_THINKING_LEVEL
+        return GeminiRestChatClient(
             model=model,
-            google_api_key=api_key,
+            api_key=api_key,
             temperature=temperature,
             timeout=timeout,
-            max_retries=1,
+            thinking_level=effective_thinking,
+            fallback_models=fallback_models,
         )
     if provider == "claude":
         return AnthropicChatClient(
@@ -309,7 +454,8 @@ def fetch_provider_models(provider: str, api_key: str) -> list[dict[str, str]]:
             if provider == "gemini":
                 resp = client.get(
                     "https://generativelanguage.googleapis.com/v1beta/models",
-                    params={"key": clean_key, "pageSize": 50},
+                    headers={"X-goog-api-key": clean_key},
+                    params={"pageSize": 60},
                 )
             elif provider == "claude":
                 resp = client.get(
@@ -402,7 +548,15 @@ def fetch_provider_models(provider: str, api_key: str) -> list[dict[str, str]]:
     return curated + live_models[:20]
 
 
-def test_provider_connection(*, provider: str, api_key: str, model: str) -> str:
+def test_provider_connection(
+    *,
+    provider: str,
+    api_key: str,
+    model: str,
+    thinking_level: str | None = None,
+    fallback_models: tuple[str, ...] = (),
+    public_platform_mode: bool = False,
+) -> str:
     """Verify selected provider + API key + model with a tiny live generation check."""
     spec = AI_PROVIDER_SPECS.get(provider)
     if spec is None:
@@ -418,7 +572,9 @@ def test_provider_connection(*, provider: str, api_key: str, model: str) -> str:
         api_key=clean_key,
         model=clean_model,
         temperature=0.0,
-        timeout=15,
+        timeout=25,
+        thinking_level=thinking_level,
+        fallback_models=fallback_models,
     )
     try:
         resp = llm.invoke(
@@ -428,6 +584,8 @@ def test_provider_connection(*, provider: str, api_key: str, model: str) -> str:
             ]
         )
         content = _content_to_text(getattr(resp, "content", "")).strip()
+        if public_platform_mode:
+            return "AI bawaan platform terhubung dan siap digunakan."
         if not content:
             return f"{spec.label} ({clean_model}) merespons dengan baik."
         return f"{spec.label} ({clean_model}) terhubung dan siap digunakan."
@@ -435,24 +593,48 @@ def test_provider_connection(*, provider: str, api_key: str, model: str) -> str:
         msg = _sanitize_error(str(exc), clean_key)
         logger.warning("AI provider verification failed for %s/%s: %s", provider, clean_model, msg)
         lowered = msg.lower()
+        target_label = "AI bawaan platform" if public_platform_mode else spec.label
+
+        if "timeout" in lowered or "timed out" in lowered:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=f"Koneksi ke {target_label} kehabisan waktu. Silakan coba lagi.",
+            ) from exc
+        if "503" in lowered or "unavailable" in lowered or "high demand" in lowered or "overloaded" in lowered:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Layanan {target_label} sedang sibuk sementara. Silakan coba lagi sesaat lagi.",
+            ) from exc
         if "401" in lowered or "403" in lowered or "api_key" in lowered or "unauthorized" in lowered or "invalid" in lowered:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Kunci akses {spec.label} tidak valid atau ditolak.",
+                detail=(
+                    "Layanan AI bawaan platform belum tersedia saat ini."
+                    if public_platform_mode
+                    else f"Kunci akses {spec.label} tidak valid atau ditolak."
+                ),
             ) from exc
         if "429" in lowered or "quota" in lowered or "rate" in lowered or "credit" in lowered:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Kuota atau saldo akun {spec.label} habis atau dibatasi.",
+                detail=(
+                    "Layanan AI bawaan platform sedang penuh sementara. Silakan coba lagi sesaat lagi."
+                    if public_platform_mode
+                    else f"Kuota atau saldo akun {spec.label} habis atau dibatasi."
+                ),
             ) from exc
-        if "404" in lowered or "not_found" in lowered or "model" in lowered:
+        if "404" in lowered or "not_found" in lowered or ("model" in lowered and not public_platform_mode):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Model '{clean_model}' tidak tersedia pada akun {spec.label} Anda.",
             ) from exc
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Belum dapat terhubung ke {spec.label} dengan model {clean_model}. Periksa kunci akses dan kuota akun Anda.",
+            detail=(
+                "Layanan AI bawaan platform belum dapat merespons saat ini. Silakan coba lagi."
+                if public_platform_mode
+                else f"Belum dapat terhubung ke {spec.label} dengan model {clean_model}. Periksa kunci akses dan kuota akun Anda."
+            ),
         ) from exc
 
 
@@ -510,21 +692,27 @@ def build_store_llm(
             )
 
     if is_valid_platform_gemini_key():
-        return ChatGoogleGenerativeAI(
-            model=DEFAULT_PLATFORM_GEMINI_MODEL,
-            google_api_key=settings.GEMINI_API_KEY,
+        return GeminiRestChatClient(
+            model=get_platform_gemini_model(),
+            api_key=settings.GEMINI_API_KEY.strip(),
             temperature=temperature,
-            timeout=timeout,
-            max_retries=1,
+            timeout=max(timeout, 25),
+            thinking_level=get_platform_gemini_thinking_level(),
+            fallback_models=("gemini-flash-latest", "gemini-2.5-flash"),
         )
     return None
 
 
-def is_store_ai_configured(store_id: int | None = None, db: Session | None = None) -> bool:
+def _has_valid_custom_ai(store_id: int | None, db: Session | None = None) -> bool:
     conn = get_store_ai_connection_row(store_id, db)
     if conn and conn.encrypted_token and conn.channel_label in AI_PROVIDER_SPECS:
-        if decrypt_integration_token(conn.encrypted_token):
-            return True
+        return bool(decrypt_integration_token(conn.encrypted_token))
+    return False
+
+
+def is_store_ai_configured(store_id: int | None = None, db: Session | None = None) -> bool:
+    if _has_valid_custom_ai(store_id, db):
+        return True
     return is_valid_platform_gemini_key()
 
 
@@ -534,3 +722,118 @@ def require_store_ai_configured(store_id: int | None = None, db: Session | None 
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Kecerdasan AI belum diatur. Pilih penyedia AI di Pengaturan Usaha terlebih dahulu.",
         )
+
+
+def _resolve_store_user_id(db: Session, store_id: int | None) -> int | None:
+    if not store_id:
+        return None
+    store = db.query(Store).filter(Store.id == store_id).first()
+    return int(store.user_id) if store and getattr(store, "user_id", None) is not None else None
+
+
+def get_platform_ai_quota_status(
+    *,
+    user_id: int | None = None,
+    store_id: int | None = None,
+    db: Session | None = None,
+) -> tuple[int, int, int, datetime]:
+    """Return (daily_limit, used_count, remaining_count, next_reset_utc) for an account."""
+    limit = get_platform_daily_quota_limit()
+    reset_at = get_next_wib_midnight_utc()
+    today_wib = get_wib_today_str()
+
+    owns_db = db is None
+    session = db if db is not None else SessionLocal()
+    try:
+        resolved_uid = user_id if user_id is not None else _resolve_store_user_id(session, store_id)
+        if resolved_uid is None:
+            return limit, 0, limit, reset_at
+
+        row = (
+            session.query(PlatformAiDailyUsage)
+            .filter(
+                PlatformAiDailyUsage.user_id == resolved_uid,
+                PlatformAiDailyUsage.usage_date_wib == today_wib,
+            )
+            .first()
+        )
+        used = max(0, int(row.used_count or 0)) if row else 0
+        remaining = max(0, limit - used)
+        return limit, used, remaining, reset_at
+    finally:
+        if owns_db:
+            session.close()
+
+
+def consume_platform_ai_quota_if_needed(
+    *,
+    store_id: int | None,
+    user_id: int | None = None,
+    db: Session,
+    consume: bool = True,
+) -> bool:
+    """Enforce and consume 1 daily trial credit when using platform Gemini AI.
+
+    Returns True if platform AI quota was checked/consumed, False if using store's own AI key.
+    """
+    if _has_valid_custom_ai(store_id, db):
+        return False
+
+    if not is_valid_platform_gemini_key():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Kecerdasan AI belum diatur. Pilih penyedia AI di Pengaturan Usaha terlebih dahulu.",
+        )
+
+    limit = get_platform_daily_quota_limit()
+    resolved_uid = user_id if user_id is not None else _resolve_store_user_id(db, store_id)
+    if resolved_uid is None:
+        return True
+
+    today_wib = get_wib_today_str()
+    query = db.query(PlatformAiDailyUsage).filter(
+        PlatformAiDailyUsage.user_id == resolved_uid,
+        PlatformAiDailyUsage.usage_date_wib == today_wib,
+    )
+    if hasattr(query, "with_for_update"):
+        query = query.with_for_update()
+    row = query.first()
+
+    if row is None and consume:
+        try:
+            row = PlatformAiDailyUsage(
+                user_id=resolved_uid,
+                store_id=store_id,
+                usage_date_wib=today_wib,
+                used_count=0,
+            )
+            db.add(row)
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            row = (
+                db.query(PlatformAiDailyUsage)
+                .filter(
+                    PlatformAiDailyUsage.user_id == resolved_uid,
+                    PlatformAiDailyUsage.usage_date_wib == today_wib,
+                )
+                .with_for_update()
+                .first()
+            )
+
+    current_used = max(0, int(row.used_count or 0)) if row else 0
+    if current_used >= limit:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"Kuota uji coba AI platform hari ini sudah habis ({limit}/{limit}). "
+                "Kuota direset otomatis pukul 00:00 WIB, atau masukkan kunci akses AI pribadi di Pengaturan Usaha."
+            ),
+        )
+
+    if consume and row is not None:
+        row.used_count = current_used + 1
+        row.updated_at = utc_now()
+        db.commit()
+
+    return True

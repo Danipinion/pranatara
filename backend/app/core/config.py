@@ -20,6 +20,9 @@ class Settings(BaseSettings):
 
     # AI Agent
     GEMINI_API_KEY: str = ""
+    PLATFORM_AI_MODEL: str = "gemini-4-hydrogen"
+    PLATFORM_AI_THINKING_LEVEL: str = "low"
+    PLATFORM_AI_DAILY_QUOTA: int = 10
 
     # Auto-Post & Notifications
     TELEGRAM_BOT_TOKEN: str = ""

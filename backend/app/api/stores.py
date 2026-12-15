@@ -53,7 +53,11 @@ from app.schemas.store import (
     StoreResponse,
     StoreUpdateRequest,
 )
-from app.services.ai_provider import is_store_ai_configured, require_store_ai_configured
+from app.services.ai_provider import (
+    consume_platform_ai_quota_if_needed,
+    is_store_ai_configured,
+    require_store_ai_configured,
+)
 from app.services.doit_payment import (
     create_doit_qris_payment,
     get_platform_doit_credentials,
@@ -637,7 +641,12 @@ def ai_assist_storefront_design(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
-    require_store_ai_configured(store.id, db)
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     products = _load_public_products(store.id, db)
     base_config = dict(payload.current_config or _effective_draft_config(store))
     updated_config, summary, changed_sections, source = generate_storefront_cms_update(
@@ -1423,7 +1432,12 @@ def chat_with_public_store_assistant(
     db: Session = Depends(get_db),
 ):
     store = _get_published_store_or_404(slug, db)
-    require_store_ai_configured(store.id, db)
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     products = _load_public_products(store.id, db)
     reply, suggested_ids, source = answer_buyer_question(
         store=store,

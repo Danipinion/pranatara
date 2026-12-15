@@ -7,6 +7,7 @@ export interface DashboardContextValue {
   user: UserProfile;
   store: StoreProfile | null;
   aiConfigured: boolean;
+  platformQuotaExhausted: boolean;
   aiStatus: AiAgentIntegrationState | null;
   refreshWorkspace: () => Promise<void>;
 }

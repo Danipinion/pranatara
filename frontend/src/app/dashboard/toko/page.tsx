@@ -106,7 +106,7 @@ function getStatusBadge(status: string, isPublished: boolean) {
 }
 
 export default function TokoWebPage() {
-  const { store, aiConfigured, refreshWorkspace } = useDashboard();
+  const { store, aiConfigured, platformQuotaExhausted, refreshWorkspace } = useDashboard();
 
   const [storefront, setStorefront] = useState<StorefrontState | null>(null);
   const [products, setProducts] = useState<ProductItem[]>([]);
@@ -388,6 +388,7 @@ export default function TokoWebPage() {
       if (!instructionOverride) {
         setAiInstruction("");
       }
+      await refreshWorkspace();
       toast.success("Desain di canvas berhasil diperbarui bersama AI.");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "AI belum bisa memproses arahan desain.");
@@ -765,7 +766,11 @@ export default function TokoWebPage() {
         )}
       </section>
 
-      {!aiConfigured && <AiSetupBanner />}
+      {!aiConfigured ? (
+        <AiSetupBanner variant="unconfigured" />
+      ) : platformQuotaExhausted ? (
+        <AiSetupBanner variant="quota_exhausted" />
+      ) : null}
 
       {/* Main WordPress-style Visual CMS Workspace */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
@@ -791,7 +796,7 @@ export default function TokoWebPage() {
               checkingSlug={checkingSlug}
               slugStatus={slugStatus}
               uploadingBanner={uploadingBanner}
-              aiConfigured={aiConfigured}
+              aiConfigured={aiConfigured && !platformQuotaExhausted}
               onUploadBanner={handleUploadBanner}
               onRemoveBanner={handleRemoveBanner}
               aiInstruction={aiInstruction}

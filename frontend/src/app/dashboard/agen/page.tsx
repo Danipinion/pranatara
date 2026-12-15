@@ -135,7 +135,7 @@ function makeIdempotencyKey(prefix: string, approvalId: number, version: number)
 }
 
 export default function AgenAIPage() {
-  const { store, aiConfigured, refreshWorkspace } = useDashboard();
+  const { store, aiConfigured, platformQuotaExhausted, aiStatus, refreshWorkspace } = useDashboard();
   const [approvals, setApprovals] = useState<AgentApprovalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -190,8 +190,12 @@ export default function AgenAIPage() {
     actionHint?: string,
     channelOverride?: PromoChannel
   ) => {
-    if (!aiConfigured) {
-      toast.error("Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha.");
+    if (!aiConfigured || platformQuotaExhausted) {
+      toast.error(
+        platformQuotaExhausted
+          ? "Kuota uji coba AI platform hari ini sudah habis (10/10). Pasang AI pribadi atau tunggu reset pukul 00:00 WIB."
+          : "Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha."
+      );
       return;
     }
     if (submittingRef.current || runningAgent) return;
@@ -242,7 +246,7 @@ export default function AgenAIPage() {
           ? `Usulan #${result.approval_id} siap ditinjau dan menunggu persetujuan Anda.`
           : "Agen selesai menganalisis dan mengajukan usulan baru."
       );
-      await loadApprovals();
+      await Promise.all([loadApprovals(), refreshWorkspace()]);
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menjalankan agen AI.");
@@ -257,8 +261,12 @@ export default function AgenAIPage() {
     decision: "approve" | "revise" | "reject",
     reason?: string
   ) => {
-    if (decision === "revise" && !aiConfigured) {
-      toast.error("Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha.");
+    if (decision === "revise" && (!aiConfigured || platformQuotaExhausted)) {
+      toast.error(
+        platformQuotaExhausted
+          ? "Kuota uji coba AI platform hari ini sudah habis (10/10)."
+          : "Atur penyedia kecerdasan AI terlebih dahulu di Pengaturan Usaha."
+      );
       return;
     }
     if (decidingId !== null) return;
@@ -295,11 +303,12 @@ export default function AgenAIPage() {
       } else if (decision === "revise") {
         toast.info("Catatan revisi dicatat. Agen telah menyusun usulan baru untuk Anda tinjau.");
         setApprovalTab("pending");
+        await refreshWorkspace();
       } else {
         toast.success("Usulan ditolak dan ditutup tanpa revisi.");
         await refreshWorkspace();
       }
-      await loadApprovals();
+      await Promise.all([loadApprovals(), refreshWorkspace()]);
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal memproses keputusan.");
@@ -326,7 +335,7 @@ export default function AgenAIPage() {
       } else {
         toast.info("Permintaan eksekusi ulang sedang diproses.");
       }
-      await loadApprovals();
+      await Promise.all([loadApprovals(), refreshWorkspace()]);
       window.dispatchEvent(new Event("pranatara:refresh-shell"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Gagal menjalankan ulang aksi.");
@@ -370,16 +379,30 @@ export default function AgenAIPage() {
 
   return (
     <div className="space-y-8">
-      <header className="space-y-1 border-b border-[#dcd4be] pb-6">
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#073642]">
-          Asisten Agen AI
-        </h1>
-        <p className="text-sm text-[#586e75]">
-          Sampaikan tujuan usaha dengan bahasa sehari-hari. Agen membaca data toko, menyusun rencana, dan selalu menunggu persetujuan Anda sebelum menjalankan perubahan.
-        </p>
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#dcd4be] pb-6">
+        <div className="space-y-1">
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#073642]">
+            Asisten Agen AI
+          </h1>
+          <p className="text-sm text-[#586e75]">
+            Sampaikan tujuan usaha dengan bahasa sehari-hari. Agen membaca data toko, menyusun rencana, dan selalu menunggu persetujuan Anda sebelum menjalankan perubahan.
+          </p>
+        </div>
+        {aiConfigured && aiStatus?.mode === "platform" && (
+          <div className="rounded-md border border-[#dcd4be] bg-[#fefbf3] px-3.5 py-2 text-xs text-[#073642] shrink-0 self-start sm:self-center tabular-nums">
+            <span className="text-[#586e75]">Kuota Platform Hari Ini: </span>
+            <span className={platformQuotaExhausted ? "font-semibold text-[#be2523]" : "font-semibold text-[#1b6e68]"}>
+              {aiStatus.platform_quota_remaining ?? 10}/{aiStatus.platform_quota_limit ?? 10}
+            </span>
+          </div>
+        )}
       </header>
 
-      {!aiConfigured && <AiSetupBanner />}
+      {!aiConfigured ? (
+        <AiSetupBanner variant="unconfigured" />
+      ) : platformQuotaExhausted ? (
+        <AiSetupBanner variant="quota_exhausted" />
+      ) : null}
 
       {/* Goal Input & Quick Actions */}
       <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
@@ -406,12 +429,14 @@ export default function AgenAIPage() {
             id="agent-goal-input"
             value={agentGoal}
             maxLength={MAX_GOAL_LENGTH}
-            disabled={runningAgent || !aiConfigured}
+            disabled={runningAgent || !aiConfigured || platformQuotaExhausted}
             onChange={(e) => setAgentGoal(e.target.value)}
             placeholder={
-              aiConfigured
-                ? "Tulis tujuan operasional untuk toko Anda..."
-                : "Atur penyedia kecerdasan AI terlebih dahulu untuk memakai Agen AI..."
+              !aiConfigured
+                ? "Atur penyedia kecerdasan AI terlebih dahulu untuk memakai Agen AI..."
+                : platformQuotaExhausted
+                  ? "Kuota uji coba AI platform hari ini sudah habis (10/10)..."
+                  : "Tulis tujuan operasional untuk toko Anda..."
             }
             rows={3}
             className="rounded-md bg-[#fdf6e3] border-[#dcd4be] p-3 text-sm disabled:opacity-60"
@@ -429,7 +454,7 @@ export default function AgenAIPage() {
             </p>
             <Button
               type="button"
-              disabled={!aiConfigured || runningAgent || agentGoal.trim().length < 3}
+              disabled={!aiConfigured || platformQuotaExhausted || runningAgent || agentGoal.trim().length < 3}
               onClick={() => handleRunAgent()}
               className="min-h-11 px-6 rounded-md bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90 shrink-0"
             >
@@ -513,7 +538,7 @@ export default function AgenAIPage() {
                   <button
                     key={value}
                     type="button"
-                    disabled={runningAgent || !aiConfigured}
+                    disabled={runningAgent || !aiConfigured || platformQuotaExhausted}
                     onClick={() => setPromoChannel(value)}
                     className={`min-h-11 px-3 rounded-md text-xs font-medium border inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642] ${
                       active
@@ -548,7 +573,7 @@ export default function AgenAIPage() {
                   <button
                     key={id}
                     type="button"
-                    disabled={runningAgent || !aiConfigured}
+                    disabled={runningAgent || !aiConfigured || platformQuotaExhausted}
                     onClick={() =>
                       handleRunAgent(
                         resolvedGoal,

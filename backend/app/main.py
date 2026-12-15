@@ -65,6 +65,8 @@ POSTGRES_SAFE_MIGRATIONS = [
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_hosted_url VARCHAR(500)",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_expires_at TIMESTAMPTZ",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ",
+    # Platform AI daily trial quota
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_platform_ai_daily_usage_user_date ON platform_ai_daily_usage (user_id, usage_date_wib)",
 ]
 
 

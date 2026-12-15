@@ -15,7 +15,7 @@ from app.agent.tools import (
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AgentApproval, PromoSchedule, Store, User, utc_now
-from app.services.ai_provider import require_store_ai_configured
+from app.services.ai_provider import consume_platform_ai_quota_if_needed
 from app.schemas.agent import (
     AgentRunRequest,
     AgentRunResponse,
@@ -179,7 +179,12 @@ def _create_agent_run(
     db: Session,
 ) -> AgentRunResponse:
     store = _get_merchant_store(user, db)
-    require_store_ai_configured(store.id, db)
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     thread_id = f"store-{store.id}-{uuid.uuid4().hex[:10]}"
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -605,7 +610,12 @@ def decide_approval(
         )
         clean_reason = (payload.reason or "").strip()
         if wants_revision:
-            require_store_ai_configured(store.id, db)
+            consume_platform_ai_quota_if_needed(
+                store_id=store.id,
+                user_id=store.user_id,
+                db=db,
+                consume=True,
+            )
         if wants_revision and not clean_reason:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

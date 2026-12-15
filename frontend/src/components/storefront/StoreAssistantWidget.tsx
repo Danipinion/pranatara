@@ -104,14 +104,17 @@ export function StoreAssistantWidget({
           suggestedProductIds: res.suggested_product_ids,
         },
       ]);
-    } catch {
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message.toLowerCase().includes("kuota")
+          ? "Batas tanya jawab asisten toko hari ini sudah tercapai. Silakan lihat info di halaman toko atau hubungi WhatsApp toko."
+          : "Maaf, asisten sedang sibuk. Anda bisa langsung melihat informasi di halaman ini atau menghubungi WhatsApp toko.";
       setMessages((prev) => [
         ...prev,
         {
           id: `err-${Date.now()}`,
           role: "assistant",
-          content:
-            "Maaf, asisten sedang sibuk. Anda bisa langsung melihat informasi di halaman ini atau menghubungi WhatsApp toko.",
+          content: msg,
         },
       ]);
     } finally {

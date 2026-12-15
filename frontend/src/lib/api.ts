@@ -479,6 +479,10 @@ export interface AiAgentIntegrationState {
   mode: "platform" | "custom";
   platform_available: boolean;
   platform_model: string;
+  platform_quota_limit?: number;
+  platform_quota_used?: number;
+  platform_quota_remaining?: number;
+  platform_quota_reset_at?: string | null;
   provider: AiProviderId | null;
   provider_label: string | null;
   model: string | null;
