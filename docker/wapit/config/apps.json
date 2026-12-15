@@ -1,0 +1,16 @@
+{
+  "apps": [
+    {
+      "id": "pranatara",
+      "name": "Pranatara WhatsApp",
+      "phone_number_id": "100000000000001",
+      "display_phone_number": "+62 800-0000-0001",
+      "waba_id": "200000000000001",
+      "access_token": "wapit-local-token",
+      "app_secret": "wapit-local-secret",
+      "webhook_url": "http://localhost:8000/webhook",
+      "verify_token": "wapit-verify-token",
+      "auto_statuses": ["sent", "delivered"]
+    }
+  ]
+}

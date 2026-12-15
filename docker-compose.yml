@@ -66,6 +66,22 @@ services:
     depends_on:
       - backend
 
+  # Standalone WhatsApp UI & API simulator (Wapit)
+  wapit:
+    image: ghcr.io/patriciomartinns/wapit:latest
+    container_name: pranatara-wapit
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      WAPIT_HOST: "127.0.0.1"
+      WAPIT_UI_PORT: "8026"
+      WAPIT_API_PORT: "8027"
+      WAPIT_PUBLIC_API_URL: "http://localhost:8027"
+    volumes:
+      - wapit_data:/data
+      - ./docker/wapit/config:/app/config
+
 volumes:
   postgres_data:
   minio_data:
+  wapit_data:

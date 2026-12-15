@@ -57,6 +57,7 @@ from app.services.agent_guardrails import validate_user_input
 from app.services.agent_rate_limit import extract_client_ip, public_chat_rate_limiter
 from app.services.agent_scheduler import trigger_stock_alert_check_async
 from app.services.web_push import trigger_push_notification_async
+from app.services.whatsapp import send_customer_order_receipt_async
 from app.services.ai_provider import (
     _has_valid_custom_ai,
     consume_platform_ai_quota_if_needed,
@@ -1154,12 +1155,18 @@ def create_public_store_order(
     clean_payment_method = payload.payment_method.strip() if payload.payment_method and payload.payment_method.strip() else None
     is_qris_payment = bool(clean_payment_method and "qris" in clean_payment_method.lower())
 
+    clean_customer_phone = (
+        payload.customer_phone.strip()
+        if payload.customer_phone and payload.customer_phone.strip()
+        else None
+    )
     order = Order(
         store_id=store.id,
         order_number=order_number,
         channel="online",
         status="pending",
         customer_name=payload.customer_name.strip(),
+        customer_phone=clean_customer_phone,
         note=combined_note,
         gross_total=gross_total,
         payment_method="QRIS" if is_qris_payment else clean_payment_method,
@@ -1300,6 +1307,11 @@ def create_public_store_order(
         tag=f"new-order-{order.id}",
     )
 
+    if order.customer_phone:
+        send_customer_order_receipt_async(
+            order.id,
+            event_label="Nota Pesanan (Menunggu Pembayaran QRIS)" if qris_info else "Nota Pesanan Toko",
+        )
     has_low_stock = (
         db.query(Product.id)
         .filter(

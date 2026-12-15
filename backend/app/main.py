@@ -14,6 +14,7 @@ from app.api.payments import router as payments_router
 from app.api.products import router as products_router
 from app.api.promos import router as promos_router
 from app.api.stores import router as stores_router
+from app.api.whatsapp_webhook import router as whatsapp_webhook_router
 from app.core.config import settings
 from app.core.database import Base, engine
 from app.models import models as _models  # noqa: F401
@@ -60,6 +61,7 @@ POSTGRES_SAFE_MIGRATIONS = [
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120)",
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ",
     # Orders QRIS payment metadata
+    "ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30)",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(80)",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_provider VARCHAR(40)",
     "ALTER TABLE orders ADD COLUMN IF NOT EXISTS external_payment_id VARCHAR(120)",
@@ -134,6 +136,7 @@ app.include_router(integrations_router)
 app.include_router(payments_router)
 app.include_router(agent_router)
 app.include_router(notifications_router)
+app.include_router(whatsapp_webhook_router)
 
 
 @app.get("/health")

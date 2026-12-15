@@ -50,6 +50,14 @@ class Settings(BaseSettings):
     DOIT_WEBHOOK_SECRET: str = ""
     DOIT_BASE_URL: str = "https://pay.doit.id"
 
+    # WhatsApp Cloud API / Wapit Simulator
+    WHATSAPP_ENABLED: bool = True
+    WHATSAPP_API_URL: str = "http://localhost:8027"
+    WHATSAPP_PHONE_NUMBER_ID: str = "100000000000001"
+    WHATSAPP_ACCESS_TOKEN: str = "wapit-local-token"
+    WHATSAPP_VERIFY_TOKEN: str = "wapit-verify-token"
+    WHATSAPP_APP_SECRET: str = "wapit-local-secret"
+
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
 

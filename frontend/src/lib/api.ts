@@ -286,6 +286,7 @@ export interface OrderRecord {
   channel: OrderChannel | string;
   status: OrderStatus | string;
   customer_name: string | null;
+  customer_phone?: string | null;
   note: string | null;
   gross_total: number;
   payment_method?: string | null;

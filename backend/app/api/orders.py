@@ -33,6 +33,7 @@ from app.schemas.orders import (
 )
 from app.services.agent_scheduler import trigger_stock_alert_check_async
 from app.services.web_push import trigger_push_notification_async
+from app.services.whatsapp import send_customer_order_receipt_async
 
 WIB = timezone(timedelta(hours=7))
 
@@ -494,6 +495,7 @@ def create_order(
         channel=payload.channel,
         status=payload.status,
         customer_name=payload.customer_name,
+        customer_phone=payload.customer_phone,
         note=payload.note,
         gross_total=gross_total,
         created_by_user_id=user.id,
@@ -558,6 +560,8 @@ def create_order(
         url="/dashboard/pesanan",
         tag=f"new-order-{order.id}",
     )
+    if order.customer_phone:
+        send_customer_order_receipt_async(order.id, event_label="Nota Pembelian")
     if any(entry["stock_after"] <= int(entry["product"].min_stock or 0) for entry in prepared_items):
         trigger_stock_alert_check_async(store.id)
     created = (

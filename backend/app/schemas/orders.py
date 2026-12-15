@@ -21,10 +21,11 @@ class OrderCreate(BaseModel):
     channel: Literal["offline", "online"] = "offline"
     status: Literal["pending", "paid", "completed"] = "paid"
     customer_name: str | None = Field(default=None, max_length=150)
+    customer_phone: str | None = Field(default=None, max_length=30)
     note: str | None = Field(default=None, max_length=1000)
     items: list[OrderItemCreate] = Field(..., min_length=1, max_length=100)
 
-    @field_validator("customer_name", "note")
+    @field_validator("customer_name", "customer_phone", "note")
     @classmethod
     def clean_optional(cls, value: str | None) -> str | None:
         return _clean_optional_str(value)
@@ -55,6 +56,7 @@ class OrderResponse(BaseModel):
     channel: str
     status: str
     customer_name: str | None
+    customer_phone: str | None = None
     note: str | None
     gross_total: int
     payment_method: str | None = None

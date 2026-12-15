@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models.models import PushSubscription, Store, utc_now
+from app.models.models import PushSubscription, Store, User, utc_now
+from app.services.whatsapp import (
+    is_whatsapp_configured,
+    normalize_wa_phone,
+    send_whatsapp_merchant_alert,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,9 +104,11 @@ def send_push_to_store_owner(
     url: str = "/dashboard/ringkasan",
     tag: str = "pranatara-alert",
 ) -> dict[str, int]:
-    """Send encrypted VAPID Web Push synchronously within caller session if enabled."""
-    if not is_vapid_configured():
-        return {"sent": 0, "failed": 0, "removed": 0}
+    """Send encrypted VAPID Web Push and merchant WhatsApp notification when enabled."""
+    vapid_ready = is_vapid_configured()
+    wa_ready = is_whatsapp_configured()
+    if not vapid_ready and not wa_ready:
+        return {"sent": 0, "failed": 0, "removed": 0, "whatsapp_sent": 0}
 
     store: Store | None = None
     if store_id is not None:
@@ -110,24 +117,43 @@ def send_push_to_store_owner(
         store = db.query(Store).filter(Store.user_id == user_id).first()
 
     if not _is_pref_enabled(store, pref_key):
-        return {"sent": 0, "failed": 0, "removed": 0}
+        return {"sent": 0, "failed": 0, "removed": 0, "whatsapp_sent": 0}
 
     target_user_id = user_id or (store.user_id if store else None)
     if target_user_id is None:
-        return {"sent": 0, "failed": 0, "removed": 0}
+        return {"sent": 0, "failed": 0, "removed": 0, "whatsapp_sent": 0}
 
-    subs = (
-        db.query(PushSubscription)
-        .filter(
-            PushSubscription.user_id == target_user_id,
-            PushSubscription.is_active.is_(True),
+    result: dict[str, int] = {"sent": 0, "failed": 0, "removed": 0, "whatsapp_sent": 0}
+
+    if vapid_ready:
+        subs = (
+            db.query(PushSubscription)
+            .filter(
+                PushSubscription.user_id == target_user_id,
+                PushSubscription.is_active.is_(True),
+            )
+            .all()
         )
-        .all()
-    )
-    if not subs:
-        return {"sent": 0, "failed": 0, "removed": 0}
+        if subs:
+            push_res = _deliver_to_subscriptions(db, subs, title=title, body=body, url=url, tag=tag)
+            result.update(push_res)
 
-    return _deliver_to_subscriptions(db, subs, title=title, body=body, url=url, tag=tag)
+    if wa_ready:
+        owner = db.query(User).filter(User.id == target_user_id).first()
+        raw_phone = (owner.phone_number if owner else None) or (
+            store.whatsapp_number if store else None
+        )
+        if normalize_wa_phone(raw_phone):
+            wa_res = send_whatsapp_merchant_alert(
+                raw_phone,
+                store_name=(store.name if store and store.name else "Toko UMKM"),
+                title=title,
+                body=body,
+            )
+            if wa_res.get("ok"):
+                result["whatsapp_sent"] = 1
+
+    return result
 
 
 def _async_push_worker(kwargs: dict[str, Any]) -> None:
@@ -151,8 +177,8 @@ def trigger_push_notification_async(
     url: str = "/dashboard/ringkasan",
     tag: str = "pranatara-alert",
 ) -> None:
-    """Fire-and-forget Web Push on a daemon thread so request latency stays unaffected."""
-    if not is_vapid_configured():
+    """Fire-and-forget Web Push & merchant WA on a daemon thread so request latency stays unaffected."""
+    if not is_vapid_configured() and not is_whatsapp_configured():
         return
     kwargs = {
         "store_id": store_id,
