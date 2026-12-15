@@ -1154,7 +1154,9 @@ function TransaksiPageContent() {
                                   variant="outline"
                                   className="rounded-md bg-[#fdf6e3] text-[#073642] border-[#dcd4be] text-[11px]"
                                 >
-                                  {order.payment_method}
+                                  {order.payment_provider === "personal_qris"
+                                    ? "QRIS Pribadi (Cek Manual)"
+                                    : order.payment_method}
                                 </Badge>
                               )}
                             </div>
@@ -1196,20 +1198,34 @@ function TransaksiPageContent() {
                           {isCancelled ? (
                             <span className="text-xs text-[#586e75]">Stok dikembalikan</span>
                           ) : (
-                            <select
-                              aria-label={`Ubah status ${order.order_number}`}
-                              value={order.status}
-                              disabled={updatingOrderId === order.id}
-                              onChange={(e) =>
-                                handleStatusChange(order, e.target.value as OrderStatus)
-                              }
-                              className="h-10 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-2.5 text-xs font-medium text-[#073642] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
-                            >
-                              <option value="pending">Menunggu</option>
-                              <option value="paid">Lunas</option>
-                              <option value="completed">Selesai</option>
-                              <option value="cancelled">Batalkan (Kembalikan Stok)</option>
-                            </select>
+                            <div className="inline-flex items-center justify-end gap-2">
+                              {order.status === "pending" && order.payment_provider === "personal_qris" && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={updatingOrderId === order.id}
+                                  onClick={() => handleStatusChange(order, "paid")}
+                                  className="h-10 rounded-md bg-[#596b00] px-3 text-xs text-[#fdf6e3] hover:bg-[#4c5c00]"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                                  Tandai Lunas
+                                </Button>
+                              )}
+                              <select
+                                aria-label={`Ubah status ${order.order_number}`}
+                                value={order.status}
+                                disabled={updatingOrderId === order.id}
+                                onChange={(e) =>
+                                  handleStatusChange(order, e.target.value as OrderStatus)
+                                }
+                                className="h-10 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-2.5 text-xs font-medium text-[#073642] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#073642]"
+                              >
+                                <option value="pending">Menunggu</option>
+                                <option value="paid">Lunas</option>
+                                <option value="completed">Selesai</option>
+                                <option value="cancelled">Batalkan (Kembalikan Stok)</option>
+                              </select>
+                            </div>
                           )}
                         </TableCell>
                       </TableRow>
@@ -1256,7 +1272,9 @@ function TransaksiPageContent() {
                           variant="outline"
                           className="rounded-md bg-[#fdf6e3] text-[#073642] border-[#dcd4be] text-[11px]"
                         >
-                          {order.payment_method}
+                          {order.payment_provider === "personal_qris"
+                            ? "QRIS Pribadi (Cek Manual)"
+                            : order.payment_method}
                         </Badge>
                       )}
                       <span className="font-medium text-[#073642]">
@@ -1288,20 +1306,34 @@ function TransaksiPageContent() {
                       </div>
 
                       {!isCancelled ? (
-                        <select
-                          aria-label={`Ubah status ${order.order_number}`}
-                          value={order.status}
-                          disabled={updatingOrderId === order.id}
-                          onChange={(e) =>
-                            handleStatusChange(order, e.target.value as OrderStatus)
-                          }
-                          className="h-11 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 text-xs font-medium text-[#073642]"
-                        >
-                          <option value="pending">Menunggu</option>
-                          <option value="paid">Lunas</option>
-                          <option value="completed">Selesai</option>
-                          <option value="cancelled">Batalkan</option>
-                        </select>
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          {order.status === "pending" && order.payment_provider === "personal_qris" && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={updatingOrderId === order.id}
+                              onClick={() => handleStatusChange(order, "paid")}
+                              className="h-11 rounded-md bg-[#596b00] px-3 text-xs text-[#fdf6e3] hover:bg-[#4c5c00]"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                              Tandai Lunas
+                            </Button>
+                          )}
+                          <select
+                            aria-label={`Ubah status ${order.order_number}`}
+                            value={order.status}
+                            disabled={updatingOrderId === order.id}
+                            onChange={(e) =>
+                              handleStatusChange(order, e.target.value as OrderStatus)
+                            }
+                            className="h-11 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3 text-xs font-medium text-[#073642]"
+                          >
+                            <option value="pending">Menunggu</option>
+                            <option value="paid">Lunas</option>
+                            <option value="completed">Selesai</option>
+                            <option value="cancelled">Batalkan</option>
+                          </select>
+                        </div>
                       ) : (
                         <span className="text-xs text-[#586e75]">Stok dikembalikan</span>
                       )}

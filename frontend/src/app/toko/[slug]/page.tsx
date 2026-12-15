@@ -285,17 +285,19 @@ export default function PublicStorefrontPage() {
         onStoreOrdersSynced={loadStorefront}
       />
 
-      <StoreAssistantWidget
-        open={chatOpen}
-        onOpenChange={setChatOpen}
-        store={store}
-        products={products}
-        primaryColor={cmsConfig.primary_color}
-        onSelectProduct={(prod) => {
-          setChatOpen(false);
-          setSelectedProduct(prod);
-        }}
-      />
+      {store.ai_enabled !== false && (
+        <StoreAssistantWidget
+          open={chatOpen}
+          onOpenChange={setChatOpen}
+          store={store}
+          products={products}
+          primaryColor={cmsConfig.primary_color}
+          onSelectProduct={(prod) => {
+            setChatOpen(false);
+            setSelectedProduct(prod);
+          }}
+        />
+      )}
     </div>
   );
 }

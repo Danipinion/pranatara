@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useDashboard } from "@/components/providers/DashboardContext";
+import { AiSetupBanner } from "@/components/shared/AiSetupBanner";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -210,7 +211,7 @@ function buildEmptyForm(): PromoFormState {
 }
 
 export default function PromosiPage() {
-  const { store } = useDashboard();
+  const { store, aiConfigured } = useDashboard();
   const maxDiscountPct = store?.max_discount_pct ?? 30;
 
   const [promos, setPromos] = useState<PromoScheduleItem[]>([]);
@@ -598,6 +599,8 @@ export default function PromosiPage() {
         </Button>
       </header>
 
+      {!aiConfigured && <AiSetupBanner />}
+
       {/* Post-approval submission callout with direct link to /dashboard/agen */}
       {recentlyRequestedApproval && (
         <div className="rounded-lg border border-[#1b6e68]/40 bg-[#1b6e68]/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -912,8 +915,13 @@ export default function PromosiPage() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                disabled={isRequesting || isPublishingDirect}
+                                disabled={!aiConfigured || isRequesting || isPublishingDirect}
                                 onClick={() => handleRequestApproval(promo)}
+                                title={
+                                  !aiConfigured
+                                    ? "Atur kecerdasan AI terlebih dahulu di Pengaturan Usaha"
+                                    : undefined
+                                }
                                 className="min-h-11 px-4 rounded-md border-[#073642]/30 bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5] text-xs sm:text-sm"
                               >
                                 {isRequesting ? (

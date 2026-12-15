@@ -645,6 +645,8 @@ def update_order_status(
                 product.sales_count = max(0, int(product.sales_count or 0) - item.quantity)
 
     order.status = new_status
+    if new_status in ("paid", "completed") and order.paid_at is None:
+        order.paid_at = utc_now()
     order.updated_at = utc_now()
 
     old_label = STATUS_LABELS.get(old_status, old_status)

@@ -406,7 +406,7 @@ export function StorefrontRenderer({
               )}
             </button>
           )}
-          {!isMobilePreview && (
+          {!isMobilePreview && store.ai_enabled !== false && (
             <button
               type="button"
               onClick={() => (!isPreview ? onOpenChat?.() : undefined)}

@@ -4,10 +4,10 @@ import logging
 import re
 from typing import Any
 
-from langchain_google_genai import ChatGoogleGenerativeAI
+from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.models.models import Product, Store
+from app.services.ai_provider import build_store_llm
 
 logger = logging.getLogger(__name__)
 
@@ -86,14 +86,6 @@ SECTION_LABELS_ID = {
     "store_info": "Blok Info Toko",
     "theme": "Tema & Warna",
 }
-
-
-def _is_valid_gemini_key() -> bool:
-    key = (settings.GEMINI_API_KEY or "").strip()
-    if not key or len(key) < 12:
-        return False
-    lowered = key.lower()
-    return not ("your_" in lowered or "placeholder" in lowered or "changeme" in lowered)
 
 
 def _clean_text(value: str) -> str:
@@ -464,18 +456,13 @@ def generate_storefront_cms_update(
     products: list[Product],
     current_config: dict[str, Any],
     instruction: str,
+    db: Session | None = None,
 ) -> tuple[dict[str, Any], str, list[str], str]:
     clean_instruction = instruction.strip()
 
-    if _is_valid_gemini_key():
+    llm = build_store_llm(store_id=store.id, db=db, temperature=0.35, timeout=20)
+    if llm is not None:
         try:
-            llm = ChatGoogleGenerativeAI(
-                model="gemini-2.0-flash",
-                google_api_key=settings.GEMINI_API_KEY,
-                temperature=0.35,
-                timeout=20,
-                max_retries=1,
-            )
             product_names = [p.name for p in products[:10]]
             system_prompt = (
                 "Anda adalah desainer web CMS (seperti WordPress) untuk toko UMKM Indonesia.\n"

@@ -45,6 +45,9 @@ POSTGRES_SAFE_MIGRATIONS = [
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS storefront_status VARCHAR(30) NOT NULL DEFAULT 'draft'",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS draft_theme_config JSON NOT NULL DEFAULT '{}'::json",
     "ALTER TABLE stores ADD COLUMN IF NOT EXISTS last_published_at TIMESTAMPTZ",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS qris_mode VARCHAR(30) NOT NULL DEFAULT 'platform'",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS personal_qris_payload TEXT",
+    "ALTER TABLE stores ADD COLUMN IF NOT EXISTS personal_qris_meta JSON NOT NULL DEFAULT '{}'::json",
     "UPDATE stores SET storefront_status = 'published' WHERE is_published = TRUE AND storefront_status = 'draft'",
     # Agent approvals
     "ALTER TABLE agent_approvals ADD COLUMN IF NOT EXISTS parent_approval_id INTEGER REFERENCES agent_approvals(id) ON DELETE SET NULL",

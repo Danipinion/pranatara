@@ -53,12 +53,14 @@ from app.schemas.store import (
     StoreResponse,
     StoreUpdateRequest,
 )
+from app.services.ai_provider import is_store_ai_configured, require_store_ai_configured
 from app.services.doit_payment import (
     create_doit_qris_payment,
     get_platform_doit_credentials,
     mark_order_qris_paid,
     sync_doit_payment_status,
 )
+from app.services.qris_emv import QrisParseError, convert_static_qris_to_dynamic
 from app.services.storage import (
     delete_minio_object_by_url,
     upload_store_banner,
@@ -635,6 +637,7 @@ def ai_assist_storefront_design(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     products = _load_public_products(store.id, db)
     base_config = dict(payload.current_config or _effective_draft_config(store))
     updated_config, summary, changed_sections, source = generate_storefront_cms_update(
@@ -642,6 +645,7 @@ def ai_assist_storefront_design(
         products=products,
         current_config=base_config,
         instruction=payload.instruction,
+        db=db,
     )
     return StorefrontAIAssistResponse(
         updated_config=updated_config,
@@ -697,6 +701,7 @@ def create_storefront_publish_proposal(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
+    require_store_ai_configured(store.id, db)
     live_config = dict(store.theme_config or {})
     draft_config = _effective_draft_config(store)
     changes = _diff_theme_configs(live_config, draft_config)
@@ -941,7 +946,22 @@ def _serialize_public_order_status(store: Store, order: Order) -> PublicOrderSta
         for it in (order.items or [])
     ]
     qris_info: PublicQrisPaymentInfo | None = None
-    if order.payment_provider == "doit_qris" and order.external_payment_id:
+    if order.payment_provider == "personal_qris" and order.payment_qr_content:
+        meta = store.personal_qris_meta if isinstance(store.personal_qris_meta, dict) else {}
+        qris_info = PublicQrisPaymentInfo(
+            payment_id=f"personal-{order.order_number}",
+            status="paid" if order.status in ("paid", "completed") else order.status,
+            qr_content=order.payment_qr_content,
+            hosted_url=None,
+            expires_at=None,
+            fee_amount=0,
+            total_amount=order.gross_total,
+            environment="personal",
+            store_routing="personal_manual",
+            mode="personal_manual",
+            merchant_name=meta.get("merchant_name") or store.name,
+        )
+    elif order.payment_provider == "doit_qris" and order.external_payment_id:
         creds = get_platform_doit_credentials()
         env_name = (
             creds.environment
@@ -958,6 +978,7 @@ def _serialize_public_order_status(store: Store, order: Order) -> PublicOrderSta
             total_amount=order.gross_total,
             environment=env_name,
             store_routing="doit_qris",
+            mode="platform",
         )
 
     whatsapp_url = _build_public_order_whatsapp_url(
@@ -995,8 +1016,10 @@ def get_public_store(slug: str, db: Session = Depends(get_db)):
             if p.category and p.category.strip()
         }
     )
+    store_payload = PublicStoreProfileResponse.model_validate(store)
+    store_payload.ai_enabled = is_store_ai_configured(store.id, db)
     return PublicStorefrontResponse(
-        store=PublicStoreProfileResponse.model_validate(store),
+        store=store_payload,
         products=serialized_products,
         categories=categories,
     )
@@ -1133,14 +1156,48 @@ def create_public_store_order(
     qris_info: PublicQrisPaymentInfo | None = None
     if is_qris_payment:
         try:
-            qris_raw = create_doit_qris_payment(
-                db,
-                store=store,
-                order=order,
-                customer_name=order.customer_name or payload.customer_name,
-                customer_phone=payload.customer_phone,
-            )
-            qris_info = PublicQrisPaymentInfo(**qris_raw)
+            if (store.qris_mode or "platform") == "personal":
+                if not store.personal_qris_payload:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="QRIS pribadi toko belum disiapkan. Pilih metode pembayaran lain atau hubungi toko.",
+                    )
+                try:
+                    dynamic_qr = convert_static_qris_to_dynamic(store.personal_qris_payload, gross_total)
+                except QrisParseError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Data QRIS pribadi toko belum valid untuk transaksi ini.",
+                    ) from exc
+
+                order.payment_provider = "personal_qris"
+                order.external_payment_id = None
+                order.payment_qr_content = dynamic_qr
+                order.payment_hosted_url = None
+                order.payment_expires_at = None
+                meta = store.personal_qris_meta if isinstance(store.personal_qris_meta, dict) else {}
+                qris_info = PublicQrisPaymentInfo(
+                    payment_id=f"personal-{order.order_number}",
+                    status="pending",
+                    qr_content=dynamic_qr,
+                    hosted_url=None,
+                    expires_at=None,
+                    fee_amount=0,
+                    total_amount=gross_total,
+                    environment="personal",
+                    store_routing="personal_manual",
+                    mode="personal_manual",
+                    merchant_name=meta.get("merchant_name") or store.name,
+                )
+            else:
+                qris_raw = create_doit_qris_payment(
+                    db,
+                    store=store,
+                    order=order,
+                    customer_name=order.customer_name or payload.customer_name,
+                    customer_phone=payload.customer_phone,
+                )
+                qris_info = PublicQrisPaymentInfo(**qris_raw, mode="platform")
         except Exception:
             db.rollback()
             raise
@@ -1366,12 +1423,14 @@ def chat_with_public_store_assistant(
     db: Session = Depends(get_db),
 ):
     store = _get_published_store_or_404(slug, db)
+    require_store_ai_configured(store.id, db)
     products = _load_public_products(store.id, db)
     reply, suggested_ids, source = answer_buyer_question(
         store=store,
         products=products,
         message=payload.message,
         history=[{"role": m.role, "content": m.content} for m in payload.history],
+        db=db,
     )
     return PublicStoreChatResponse(
         reply=reply,

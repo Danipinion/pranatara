@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   Clock,
   MapPin,
-  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
@@ -26,6 +25,8 @@ import {
   SettingsSidebarLayout,
   type SettingsCategoryItem,
 } from "@/components/settings/SettingsSidebarLayout";
+import { AiProviderIntegrationCard } from "@/components/settings/AiProviderIntegrationCard";
+import { QrisIntegrationCard } from "@/components/settings/QrisIntegrationCard";
 import { TelegramConnectDialog } from "@/components/settings/TelegramConnectDialog";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -156,7 +157,7 @@ const STORE_CATEGORIES: SettingsCategoryItem<StoreCategory>[] = [
   {
     id: "integrasi",
     label: "Integrasi",
-    description: "Telegram & pembayaran QRIS",
+    description: "AI, QRIS, & Telegram",
     Icon: Send,
   },
 ];
@@ -310,10 +311,6 @@ export function StoreSettingsTab({
   const [testingTelegram, setTestingTelegram] = useState(false);
   const [disconnectDialogOpen, setDisconnectDialogOpen] = useState(false);
   const [disconnectingTelegram, setDisconnectingTelegram] = useState(false);
-
-  // QRIS Platform Integration state
-  const [togglingQris, setTogglingQris] = useState(false);
-  const [testingQris, setTestingQris] = useState(false);
 
   const loadIntegrations = useCallback(async () => {
     setIntegrationsError(null);
@@ -486,48 +483,6 @@ export function StoreSettingsTab({
     }
   };
 
-  const handleTestQris = async () => {
-    setTestingQris(true);
-    try {
-      const resp = await apiFetch<{ detail?: string; qris_enabled?: boolean }>(
-        "/api/v1/integrations/qris/test",
-        { method: "POST" },
-        true
-      );
-      toast.success(resp.detail || "Koneksi pembayaran QRIS siap digunakan.");
-      await loadIntegrations();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Tes koneksi QRIS gagal.");
-    } finally {
-      setTestingQris(false);
-    }
-  };
-
-  const handleToggleQris = async (nextEnabled: boolean) => {
-    setTogglingQris(true);
-    try {
-      await apiFetch<IntegrationsState["qris"]>(
-        "/api/v1/integrations/qris/toggle",
-        {
-          method: "POST",
-          body: JSON.stringify({ enabled: nextEnabled }),
-        },
-        true
-      );
-      toast.success(
-        nextEnabled
-          ? "Pembayaran QRIS otomatis diaktifkan untuk toko web Anda."
-          : "Pembayaran QRIS dinonaktifkan dari toko web Anda."
-      );
-      await loadIntegrations();
-      await onUpdated();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Gagal mengubah status QRIS toko.");
-    } finally {
-      setTogglingQris(false);
-    }
-  };
-
   const telegram = integrations?.telegram;
   const qris = integrations?.qris;
   const selectedSectorLabel =
@@ -544,126 +499,21 @@ export function StoreSettingsTab({
     >
       {activeCategory === "integrasi" ? (
         <div className="space-y-6">
-          {/* QRIS Platform Payment Integration */}
-          <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#dcd4be] pb-3">
-              <div className="flex items-center gap-2.5">
-                <QrCode className="h-5 w-5 text-[#b54012]" />
-                <div>
-                  <h2 className="text-base font-semibold text-[#073642]">
-                    Pembayaran QRIS Otomatis
-                  </h2>
-                  <p className="text-xs text-[#586e75]">
-                    Pembayaran QRIS ditangani langsung oleh sistem platform dan otomatis masuk ke daftar transaksi toko Anda berdasarkan nomor pesanan unik.
-                  </p>
-                </div>
-              </div>
+          <AiProviderIntegrationCard
+            ai={integrations?.ai}
+            loading={loadingIntegrations}
+            onRefresh={async () => {
+              await loadIntegrations();
+              await onUpdated();
+            }}
+          />
 
-              {!loadingIntegrations && qris && (
-                <Badge
-                  variant="outline"
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium self-start sm:self-center ${
-                    !qris.connected
-                      ? "bg-[#856400]/15 text-[#856400] border-[#856400]/30"
-                      : qris.enabled_for_store
-                        ? "bg-[#596b00]/15 text-[#596b00] border-[#596b00]/30"
-                        : "bg-[#eee8d5] text-[#586e75] border-[#dcd4be]"
-                  }`}
-                >
-                  {!qris.connected
-                    ? "Belum Tersedia"
-                    : qris.enabled_for_store
-                      ? qris.environment === "live"
-                        ? "Aktif di Toko"
-                        : "Aktif (Uji Coba)"
-                      : "Nonaktif di Toko"}
-                </Badge>
-              )}
-            </div>
-
-            {loadingIntegrations ? (
-              <div className="py-4 flex items-center gap-3 text-sm text-[#586e75]">
-                <Spinner size="sm" />
-                Memuat status pembayaran QRIS...
-              </div>
-            ) : qris?.connected ? (
-              <div
-                className={`rounded-lg border p-4 sm:p-5 space-y-4 ${
-                  qris.enabled_for_store
-                    ? "border-[#596b00]/30 bg-[#596b00]/10"
-                    : "border-[#dcd4be] bg-[#fdf6e3]/70"
-                }`}
-              >
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1 text-xs sm:text-sm text-[#073642]">
-                    <p
-                      className={`font-semibold inline-flex items-center gap-1.5 ${
-                        qris.enabled_for_store ? "text-[#596b00]" : "text-[#073642]"
-                      }`}
-                    >
-                      <CheckCircle2 className="h-4 w-4" />
-                      {qris.enabled_for_store
-                        ? "QRIS Aktif untuk Toko Anda"
-                        : "QRIS Platform Tersedia"}
-                    </p>
-                    <p className="text-xs text-[#586e75] max-w-xl leading-relaxed">
-                      {qris.detail} Tidak perlu mendaftarkan akun pembayaran tambahan.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      disabled={testingQris}
-                      onClick={handleTestQris}
-                      className="min-h-11 px-4 rounded-md border-[#dcd4be] bg-[#fefbf3] text-[#073642] hover:bg-[#eee8d5]"
-                    >
-                      {testingQris ? (
-                        <>
-                          <Spinner size="sm" className="mr-2" />
-                          Menguji...
-                        </>
-                      ) : (
-                        <>
-                          <QrCode className="h-4 w-4 mr-2" />
-                          Tes Layanan
-                        </>
-                      )}
-                    </Button>
-
-                    <Button
-                      type="button"
-                      disabled={togglingQris}
-                      onClick={() => handleToggleQris(!qris.enabled_for_store)}
-                      className={`min-h-11 px-5 rounded-md ${
-                        qris.enabled_for_store
-                          ? "border border-[#be2523]/40 bg-[#fefbf3] text-[#be2523] hover:bg-[#be2523]/10"
-                          : "bg-[#b54012] text-[#fdf6e3] hover:bg-[#b54012]/90"
-                      }`}
-                    >
-                      {togglingQris ? (
-                        <Spinner size="sm" />
-                      ) : qris.enabled_for_store ? (
-                        "Nonaktifkan di Toko"
-                      ) : (
-                        "Aktifkan QRIS di Toko"
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3]/70 p-5 space-y-1.5">
-                <p className="text-sm font-semibold text-[#073642]">
-                  Layanan QRIS belum diaktifkan pada server platform
-                </p>
-                <p className="text-xs text-[#586e75]">
-                  Setelah kunci pembayaran platform dipasang pada konfigurasi server, tombol aktivasi QRIS untuk toko akan otomatis siap digunakan di sini.
-                </p>
-              </div>
-            )}
-          </section>
+          <QrisIntegrationCard
+            qris={qris}
+            loading={loadingIntegrations}
+            onRefresh={loadIntegrations}
+            onStoreUpdated={onUpdated}
+          />
 
           <section className="rounded-lg border border-[#dcd4be] bg-[#fefbf3] p-5 sm:p-6 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#dcd4be] pb-3">

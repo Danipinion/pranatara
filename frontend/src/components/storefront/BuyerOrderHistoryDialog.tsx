@@ -168,7 +168,9 @@ export function BuyerOrderHistoryDialog({
                 Selesaikan Pembayaran QRIS
               </DialogTitle>
               <DialogDescription className="text-xs text-[#586e75]">
-                Pesanan Anda akan langsung berstatus lunas dan masuk ke admin toko setelah QRIS dibayar.
+                {payingOrder.qris?.mode === "personal_manual"
+                  ? "QRIS sudah mengunci nominal tagihan pesanan Anda. Setelah bayar, toko akan memverifikasi mutasi masuk."
+                  : "Pesanan Anda akan langsung berstatus lunas dan masuk ke admin toko setelah QRIS dibayar."}
               </DialogDescription>
             </DialogHeader>
 

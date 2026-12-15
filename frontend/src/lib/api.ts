@@ -432,16 +432,65 @@ export interface TelegramIntegrationState {
   source?: string | null;
 }
 
+export interface PersonalQrisSummary {
+  configured: boolean;
+  merchant_name: string | null;
+  merchant_city: string | null;
+  nmid: string | null;
+  acquirer: string | null;
+  original_type: string | null;
+}
+
+export interface PersonalQrisPreviewResult {
+  valid: boolean;
+  merchant_name: string;
+  merchant_city: string | null;
+  nmid: string | null;
+  acquirer: string | null;
+  original_type: string;
+  sample_dynamic_qr?: string | null;
+}
+
 export interface DoitQrisIntegrationState {
   connected: boolean;
   enabled_for_store: boolean;
+  mode: "platform" | "personal";
   environment: string | null;
   detail: string;
+  personal_qris: PersonalQrisSummary;
+}
+
+export type AiProviderId = "gemini" | "claude" | "openai";
+
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
+export interface AiProviderSpec {
+  id: AiProviderId;
+  label: string;
+  key_url: string;
+  default_model: string;
+  models: AiModelOption[];
+}
+
+export interface AiAgentIntegrationState {
+  mode: "platform" | "custom";
+  platform_available: boolean;
+  platform_model: string;
+  provider: AiProviderId | null;
+  provider_label: string | null;
+  model: string | null;
+  masked_key: string | null;
+  last_verified_at: string | null;
+  available_providers: AiProviderSpec[];
 }
 
 export interface IntegrationsState {
   telegram: TelegramIntegrationState;
   qris: DoitQrisIntegrationState;
+  ai: AiAgentIntegrationState;
 }
 
 export interface SessionItem {
@@ -685,6 +734,7 @@ export interface PublicStoreProfile {
   ai_extra_notes: string | null;
   theme_config: Record<string, unknown>;
   last_published_at: string | null;
+  ai_enabled?: boolean;
 }
 
 export interface PublicStorefrontData {
@@ -729,6 +779,8 @@ export interface PublicQrisPaymentInfo {
   total_amount: number;
   environment: string;
   store_routing: string;
+  mode?: "platform" | "personal_manual" | string;
+  merchant_name?: string | null;
 }
 
 export interface PublicOrderCreateResult {
