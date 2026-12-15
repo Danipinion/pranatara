@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   QrCode,
   RefreshCw,
@@ -161,6 +162,9 @@ export function QrisPaymentPanel({
     })} WIB`;
   })();
 
+  const isPersonalManual =
+    qris?.mode === "personal_manual" || qris?.environment === "personal";
+
   return (
     <div className="space-y-4">
       <div className="rounded-lg border border-[#dcd4be] bg-[#fdf6e3] p-4 space-y-2 text-xs">
@@ -174,6 +178,12 @@ export function QrisPaymentPanel({
             {formatRupiah(qris?.total_amount || grossTotal)}
           </span>
         </div>
+        {isPersonalManual && qris?.merchant_name && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[#586e75]">Nama Penerima QRIS</span>
+            <span className="font-semibold text-[#073642] text-right">{qris.merchant_name}</span>
+          </div>
+        )}
         {expiresLabel && (
           <div className="flex items-center justify-between gap-2 text-[#586e75]">
             <span className="inline-flex items-center gap-1">
@@ -187,9 +197,18 @@ export function QrisPaymentPanel({
 
       {/* QR Render Card */}
       <div className="rounded-lg border border-[#dcd4be] bg-white p-5 flex flex-col items-center text-center gap-3">
-        <div className="flex items-center gap-2 text-xs font-semibold text-[#073642]">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[#073642]">
           <QrCode className="h-4 w-4 text-[#b54012]" />
-          <span>Pindai QRIS untuk {storeName}</span>
+          <span>
+            {isPersonalManual && qris?.merchant_name
+              ? `Pindai QRIS untuk ${qris.merchant_name}`
+              : `Pindai QRIS untuk ${storeName}`}
+          </span>
+          {isPersonalManual && (
+            <span className="rounded bg-[#596b00]/15 px-2 py-0.5 text-[10px] font-medium text-[#596b00]">
+              Nominal Terkunci
+            </span>
+          )}
         </div>
 
         {qrDataUrl ? (
@@ -210,10 +229,12 @@ export function QrisPaymentPanel({
         )}
 
         <p className="text-[11px] text-[#586e75] max-w-xs leading-relaxed">
-          Scan dengan aplikasi bank atau dompet digital apa saja (GoPay, OVO, DANA, ShopeePay, BCA, Mandiri, BRI). Status pesanan langsung otomatis lunas setelah dibayar.
+          {isPersonalManual
+            ? "Scan dengan aplikasi bank atau dompet digital apa saja (GoPay, OVO, DANA, ShopeePay, BCA, Mandiri, BRI). Nominal tagihan sudah terkunci otomatis sesuai total pesanan. Setelah membayar, toko akan memverifikasi mutasi masuk."
+            : "Scan dengan aplikasi bank atau dompet digital apa saja (GoPay, OVO, DANA, ShopeePay, BCA, Mandiri, BRI). Status pesanan langsung otomatis lunas setelah dibayar."}
         </p>
 
-        {qris?.environment === "sandbox" && (
+        {!isPersonalManual && qris?.environment === "sandbox" && (
           <div className="w-full rounded-md border border-[#856400]/25 bg-[#fdf6e3] p-3.5 space-y-2.5">
             <div className="flex items-center justify-center gap-2">
               <span className="rounded bg-[#856400]/15 px-2.5 py-0.5 text-[11px] font-medium text-[#856400]">
@@ -287,7 +308,18 @@ export function QrisPaymentPanel({
           </Button>
         )}
 
-        {qris?.hosted_url && (
+        {qrDataUrl && (
+          <a
+            href={qrDataUrl}
+            download={`QRIS-${orderNumber}.png`}
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-md border border-[#dcd4be] bg-[#fdf6e3] px-3.5 text-xs font-medium text-[#073642] hover:bg-[#eee8d5]"
+          >
+            <Download className="h-4 w-4" />
+            Unduh QR
+          </a>
+        )}
+
+        {qris?.hosted_url && !isPersonalManual && (
           <a
             href={qris.hosted_url}
             target="_blank"

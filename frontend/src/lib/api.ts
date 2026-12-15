@@ -432,11 +432,32 @@ export interface TelegramIntegrationState {
   source?: string | null;
 }
 
+export interface PersonalQrisSummary {
+  configured: boolean;
+  merchant_name: string | null;
+  merchant_city: string | null;
+  nmid: string | null;
+  acquirer: string | null;
+  original_type: string | null;
+}
+
+export interface PersonalQrisPreviewResult {
+  valid: boolean;
+  merchant_name: string;
+  merchant_city: string | null;
+  nmid: string | null;
+  acquirer: string | null;
+  original_type: string;
+  sample_dynamic_qr?: string | null;
+}
+
 export interface DoitQrisIntegrationState {
   connected: boolean;
   enabled_for_store: boolean;
+  mode: "platform" | "personal";
   environment: string | null;
   detail: string;
+  personal_qris: PersonalQrisSummary;
 }
 
 export interface IntegrationsState {
@@ -729,6 +750,8 @@ export interface PublicQrisPaymentInfo {
   total_amount: number;
   environment: string;
   store_routing: string;
+  mode?: "platform" | "personal_manual" | string;
+  merchant_name?: string | null;
 }
 
 export interface PublicOrderCreateResult {

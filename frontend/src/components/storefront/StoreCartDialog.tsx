@@ -229,7 +229,9 @@ export function StoreCartDialog({
                 </DialogTitle>
               </div>
               <DialogDescription className="text-xs text-[#586e75]">
-                Pesanan tercatat dengan status menunggu pembayaran. Begitu Anda membayar QRIS di bawah ini, status otomatis berubah Lunas di sistem {store.name}.
+                {receipt.qris?.mode === "personal_manual"
+                  ? `Pesanan tercatat dengan status menunggu verifikasi. QRIS di bawah sudah mengunci nominal ${formatRupiah(receipt.gross_total)}.`
+                  : `Pesanan tercatat dengan status menunggu pembayaran. Begitu Anda membayar QRIS di bawah ini, status otomatis berubah Lunas di sistem ${store.name}.`}
               </DialogDescription>
             </DialogHeader>
 
@@ -252,6 +254,19 @@ export function StoreCartDialog({
               >
                 Bayar Nanti (Tersimpan di Pesanan Saya)
               </Button>
+              {receipt.qris?.mode === "personal_manual" && receipt.whatsapp_url && (
+                <a
+                  href={receipt.whatsapp_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-md px-4 text-sm font-medium text-[#fdf6e3] hover:opacity-95"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Konfirmasi Bayar ke WhatsApp
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </DialogFooter>
           </>
         ) : receipt ? (

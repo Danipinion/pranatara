@@ -15,6 +15,10 @@ from app.schemas.integrations import (
     DoitQrisTestResponse,
     DoitQrisToggleRequest,
     IntegrationsOverviewResponse,
+    PersonalQrisPayloadRequest,
+    PersonalQrisPreviewResponse,
+    PersonalQrisSummary,
+    QrisModeSelectRequest,
     TelegramConnectRequest,
     TelegramDetectChannelRequest,
     TelegramDetectChannelResponse,
@@ -26,6 +30,11 @@ from app.schemas.integrations import (
 from app.services.doit_payment import (
     get_platform_doit_credentials,
     test_platform_doit_connection,
+)
+from app.services.qris_emv import (
+    QrisParseError,
+    convert_static_qris_to_dynamic,
+    parse_and_validate_qris,
 )
 from app.services.telegram import is_valid_telegram_env_config
 
@@ -158,24 +167,44 @@ def _build_telegram_status(store: Store, db: Session) -> TelegramIntegrationStat
     )
 
 
+def _build_personal_qris_summary(store: Store) -> PersonalQrisSummary:
+    if not store.personal_qris_payload:
+        return PersonalQrisSummary(configured=False)
+    meta = store.personal_qris_meta if isinstance(store.personal_qris_meta, dict) else {}
+    return PersonalQrisSummary(
+        configured=True,
+        merchant_name=meta.get("merchant_name"),
+        merchant_city=meta.get("merchant_city"),
+        nmid=meta.get("nmid"),
+        acquirer=meta.get("acquirer"),
+        original_type=meta.get("original_type"),
+    )
+
+
 def _build_qris_status(store: Store) -> DoitQrisIntegrationStatus:
     creds = get_platform_doit_credentials()
     enabled_for_store = any("qris" in str(p).lower() for p in (store.ai_payment_methods or []))
-    if creds is None:
-        return DoitQrisIntegrationStatus(
-            connected=False,
-            enabled_for_store=enabled_for_store,
-            environment=None,
-            detail="Layanan pembayaran QRIS platform belum diaktifkan di server.",
+    personal_summary = _build_personal_qris_summary(store)
+    mode = "personal" if (store.qris_mode == "personal" and personal_summary.configured) else "platform"
+
+    if mode == "personal":
+        merchant_label = personal_summary.merchant_name or store.name
+        detail = (
+            f"QRIS pribadi ({merchant_label}) diubah otomatis menjadi QRIS dinamis dengan nominal terkunci. "
+            "Verifikasi pembayaran dilakukan manual di daftar transaksi."
         )
+    elif creds is None:
+        detail = "Layanan pembayaran QRIS otomatis platform belum aktif. Anda tetap dapat memakai QRIS Pribadi UMKM."
+    else:
+        detail = "Pembayaran QRIS otomatis terpusat siap dipakai dan dipisahkan otomatis per nomor pesanan toko Anda."
 
     return DoitQrisIntegrationStatus(
-        connected=True,
+        connected=creds is not None,
         enabled_for_store=enabled_for_store,
-        environment=creds.environment,
-        detail=(
-            "Pembayaran QRIS terpusat siap dipakai dan dipisahkan otomatis per nomor pesanan toko Anda."
-        ),
+        mode=mode,
+        environment=creds.environment if creds is not None else None,
+        detail=detail,
+        personal_qris=personal_summary,
     )
 
 
@@ -481,11 +510,24 @@ def toggle_store_qris(
 ):
     store = _get_merchant_store(user, db)
     creds = get_platform_doit_credentials()
-    if payload.enabled and creds is None:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Pembayaran QRIS belum diaktifkan pada server platform.",
-        )
+    has_personal = bool(store.personal_qris_payload)
+    mode = "personal" if (store.qris_mode == "personal" and has_personal) else "platform"
+
+    if payload.enabled:
+        if mode == "platform" and creds is None:
+            if has_personal:
+                store.qris_mode = "personal"
+                mode = "personal"
+            else:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Aktifkan QRIS Pribadi UMKM atau tunggu layanan QRIS otomatis tersedia.",
+                )
+        elif mode == "personal" and not has_personal:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Masukkan kode atau gambar QRIS pribadi toko terlebih dahulu.",
+            )
 
     current_methods = [str(p).strip() for p in (store.ai_payment_methods or []) if str(p).strip()]
     has_qris = any("qris" in m.lower() for m in current_methods)
@@ -502,11 +544,149 @@ def toggle_store_qris(
         actor_user_id=user.id,
         event_type="store_updated",
         summary=(
-            f"Mengaktifkan pembayaran QRIS otomatis di toko {store.name}"
+            f"Mengaktifkan pembayaran QRIS ({'pribadi manual' if mode == 'personal' else 'otomatis'}) di toko {store.name}"
             if payload.enabled
             else f"Menonaktifkan pembayaran QRIS di toko {store.name}"
         ),
-        metadata={"provider": "doit_qris", "enabled_for_store": payload.enabled},
+        metadata={"provider": "personal_qris" if mode == "personal" else "doit_qris", "enabled_for_store": payload.enabled},
+    )
+    db.commit()
+    db.refresh(store)
+    return _build_qris_status(store)
+
+
+@router.post("/qris/mode", response_model=DoitQrisIntegrationStatus)
+def select_store_qris_mode(
+    payload: QrisModeSelectRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    creds = get_platform_doit_credentials()
+
+    if payload.mode == "platform" and creds is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Pembayaran QRIS otomatis platform belum aktif di server.",
+        )
+    if payload.mode == "personal" and not store.personal_qris_payload:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Simpan data QRIS pribadi toko terlebih dahulu sebelum memilih mode ini.",
+        )
+
+    store.qris_mode = payload.mode
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="store_updated",
+        summary=(
+            f"Mengubah mode QRIS toko {store.name} ke QRIS Pribadi (Cek Manual)"
+            if payload.mode == "personal"
+            else f"Mengubah mode QRIS toko {store.name} ke QRIS Otomatis"
+        ),
+        metadata={"qris_mode": payload.mode},
+    )
+    db.commit()
+    db.refresh(store)
+    return _build_qris_status(store)
+
+
+@router.post("/qris/personal/preview", response_model=PersonalQrisPreviewResponse)
+def preview_personal_qris(
+    payload: PersonalQrisPayloadRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    _get_merchant_store(user, db)
+    try:
+        parsed = parse_and_validate_qris(payload.qr_payload)
+        sample_dynamic = convert_static_qris_to_dynamic(parsed.normalized_payload, 10000)
+    except QrisParseError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    return PersonalQrisPreviewResponse(
+        valid=True,
+        merchant_name=parsed.merchant_name,
+        merchant_city=parsed.merchant_city,
+        nmid=parsed.nmid,
+        acquirer=parsed.acquirer,
+        original_type=parsed.original_type,
+        sample_dynamic_qr=sample_dynamic,
+    )
+
+
+@router.post("/qris/personal", response_model=DoitQrisIntegrationStatus)
+def save_personal_qris(
+    payload: PersonalQrisPayloadRequest,
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    try:
+        parsed = parse_and_validate_qris(payload.qr_payload)
+        # Verify conversion works before storing
+        convert_static_qris_to_dynamic(parsed.normalized_payload, 1000)
+    except QrisParseError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    store.personal_qris_payload = parsed.normalized_payload
+    store.personal_qris_meta = {
+        "merchant_name": parsed.merchant_name,
+        "merchant_city": parsed.merchant_city,
+        "nmid": parsed.nmid,
+        "acquirer": parsed.acquirer,
+        "original_type": parsed.original_type,
+    }
+    store.qris_mode = "personal"
+
+    current_methods = [str(p).strip() for p in (store.ai_payment_methods or []) if str(p).strip()]
+    if not any("qris" in m.lower() for m in current_methods):
+        current_methods.append("QRIS")
+        store.ai_payment_methods = current_methods
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="store_updated",
+        summary=f"Menyimpan QRIS pribadi ({parsed.merchant_name}) untuk mode dinamis cek manual",
+        metadata={
+            "provider": "personal_qris",
+            "merchant_name": parsed.merchant_name,
+            "nmid": parsed.nmid,
+            "original_type": parsed.original_type,
+        },
+    )
+    db.commit()
+    db.refresh(store)
+    return _build_qris_status(store)
+
+
+@router.delete("/qris/personal", response_model=DoitQrisIntegrationStatus)
+def delete_personal_qris(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    store = _get_merchant_store(user, db)
+    creds = get_platform_doit_credentials()
+
+    store.personal_qris_payload = None
+    store.personal_qris_meta = {}
+    if store.qris_mode == "personal":
+        store.qris_mode = "platform"
+        if creds is None:
+            current_methods = [str(p).strip() for p in (store.ai_payment_methods or []) if str(p).strip()]
+            store.ai_payment_methods = [m for m in current_methods if "qris" not in m.lower()]
+
+    _record_audit(
+        db,
+        store_id=store.id,
+        actor_user_id=user.id,
+        event_type="integration_disconnected",
+        summary=f"Menghapus data QRIS pribadi toko {store.name}",
+        metadata={"provider": "personal_qris"},
     )
     db.commit()
     db.refresh(store)

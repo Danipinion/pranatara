@@ -276,6 +276,8 @@ class PublicQrisPaymentInfo(BaseModel):
     total_amount: int = 0
     environment: str = "sandbox"
     store_routing: str = "env"
+    mode: str = "platform"  # platform | personal_manual
+    merchant_name: str | None = None
 
 
 class PublicOrderCreateResponse(BaseModel):

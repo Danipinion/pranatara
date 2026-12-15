@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -11,11 +12,22 @@ class TelegramIntegrationStatus(BaseModel):
     source: str | None = None  # store, env, or None
 
 
+class PersonalQrisSummary(BaseModel):
+    configured: bool = False
+    merchant_name: str | None = None
+    merchant_city: str | None = None
+    nmid: str | None = None
+    acquirer: str | None = None
+    original_type: str | None = None  # static | dynamic | unknown
+
+
 class DoitQrisIntegrationStatus(BaseModel):
     connected: bool
     enabled_for_store: bool = False
+    mode: Literal["platform", "personal"] = "platform"
     environment: str | None = None  # sandbox, live, or None
     detail: str = ""
+    personal_qris: PersonalQrisSummary = Field(default_factory=PersonalQrisSummary)
 
 
 class IntegrationsOverviewResponse(BaseModel):
@@ -85,6 +97,32 @@ class TelegramDisconnectResponse(BaseModel):
 
 class DoitQrisToggleRequest(BaseModel):
     enabled: bool
+
+
+class QrisModeSelectRequest(BaseModel):
+    mode: Literal["platform", "personal"]
+
+
+class PersonalQrisPayloadRequest(BaseModel):
+    qr_payload: str = Field(..., min_length=12, max_length=2000)
+
+    @field_validator("qr_payload")
+    @classmethod
+    def clean_payload(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Kode QRIS wajib diisi.")
+        return cleaned
+
+
+class PersonalQrisPreviewResponse(BaseModel):
+    valid: bool = True
+    merchant_name: str
+    merchant_city: str | None = None
+    nmid: str | None = None
+    acquirer: str | None = None
+    original_type: str
+    sample_dynamic_qr: str | None = None
 
 
 class DoitQrisTestResponse(BaseModel):

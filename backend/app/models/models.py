@@ -104,6 +104,9 @@ class Store(Base):
     ai_return_policy: Mapped[str | None] = mapped_column(String(200), nullable=True)
     ai_extra_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     notification_prefs: Mapped[dict] = mapped_column(JSON, default=default_notification_prefs)
+    qris_mode: Mapped[str] = mapped_column(String(30), default="platform")  # platform | personal
+    personal_qris_payload: Mapped[str | None] = mapped_column(Text, nullable=True)
+    personal_qris_meta: Mapped[dict] = mapped_column(JSON, default=dict)
     last_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
