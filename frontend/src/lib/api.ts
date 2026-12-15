@@ -54,6 +54,10 @@ export interface NotificationPrefs {
   critical_stock: boolean;
   publish_failed: boolean;
   new_order: boolean;
+  ai_quota_exhausted?: boolean;
+  qris_payment_paid?: boolean;
+  promo_sent?: boolean;
+  security_alert?: boolean;
 }
 
 export interface OperatingDaySchedule {

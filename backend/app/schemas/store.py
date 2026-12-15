@@ -9,6 +9,10 @@ DEFAULT_NOTIFICATION_PREFS: dict[str, bool] = {
     "critical_stock": True,
     "publish_failed": True,
     "new_order": True,
+    "ai_quota_exhausted": True,
+    "qris_payment_paid": True,
+    "promo_sent": True,
+    "security_alert": True,
 }
 
 
@@ -17,6 +21,10 @@ class NotificationPrefsUpdate(BaseModel):
     critical_stock: bool | None = None
     publish_failed: bool | None = None
     new_order: bool | None = None
+    ai_quota_exhausted: bool | None = None
+    qris_payment_paid: bool | None = None
+    promo_sent: bool | None = None
+    security_alert: bool | None = None
 
 
 class OnboardingRequest(BaseModel):

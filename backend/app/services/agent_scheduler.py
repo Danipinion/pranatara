@@ -27,6 +27,7 @@ from app.models.models import (
 from app.services.agent_memory import _upsert_memory
 from app.services.agent_telemetry import record_agent_trace
 from app.services.ai_provider import is_store_ai_configured
+from app.services.web_push import trigger_push_notification_async
 
 logger = logging.getLogger(__name__)
 
@@ -377,6 +378,15 @@ def check_and_run_morning_promo_for_store(
     if not appr:
         return _mark_triage("skipped", "no_valid_promo_generated")
 
+    trigger_push_notification_async(
+        store_id=store.id,
+        user_id=store.user_id,
+        pref_key="new_approval",
+        title="Usulan Promo Pagi Siap Ditinjau",
+        body="Agen AI menyiapkan draf promo harian untuk produk berstok aman. Silakan tinjau sebelum tayang.",
+        url="/dashboard/agen",
+        tag=f"morning-promo-{appr.id}",
+    )
     return _mark_triage("created", "morning_promo_proposed", approval_id=appr.id)
 
 
@@ -517,6 +527,15 @@ def check_and_run_stock_monitor_for_store(
         confidence=90,
     )
     db.commit()
+    trigger_push_notification_async(
+        store_id=store.id,
+        user_id=store.user_id,
+        pref_key="critical_stock",
+        title=f"Peringatan Stok Kritis ({len(low_products)} Produk)",
+        body=f"{low_names} perlu segera ditinjau untuk rencana restok.",
+        url="/dashboard/agen",
+        tag=f"stock-alert-{appr.id}",
+    )
     return {"status": "created", "reason": "stock_alert_proposed", "approval_id": appr.id}
 
 

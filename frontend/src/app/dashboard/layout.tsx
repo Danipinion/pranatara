@@ -2,10 +2,26 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { BellRing } from "lucide-react";
 import { toast } from "sonner";
 import { DashboardContext } from "@/components/providers/DashboardContext";
 import { AppShell } from "@/components/shared/AppShell";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  enableAndSubscribeWebPush,
+  getBrowserNotificationPermission,
+  isWebPushSupported,
+  syncExistingPushSubscription,
+} from "@/lib/webPush";
 import {
   AUTH_EXPIRED_EVENT,
   apiFetch,
@@ -77,6 +93,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const [aiStatus, setAiStatus] = useState<AiAgentIntegrationState | null>(null);
   const [aiConfigured, setAiConfigured] = useState(false);
   const [platformQuotaExhausted, setPlatformQuotaExhausted] = useState(false);
+  const [pushPromptOpen, setPushPromptOpen] = useState(false);
+  const [enablingPush, setEnablingPush] = useState(false);
   const redirectingRef = useRef(false);
 
   const forceLogoutToLogin = useCallback(
@@ -151,6 +169,23 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [refreshWorkspace]);
 
   useEffect(() => {
+    if (loading || !user || !isWebPushSupported()) return;
+    const perm = getBrowserNotificationPermission();
+    if (perm === "granted") {
+      syncExistingPushSubscription();
+      return;
+    }
+    if (perm === "default") {
+      const dismissed =
+        typeof window !== "undefined" &&
+        window.sessionStorage.getItem("pranatara_push_prompt_dismissed") === "1";
+      if (!dismissed) {
+        setPushPromptOpen(true);
+      }
+    }
+  }, [loading, user]);
+
+  useEffect(() => {
     if (!loading && !getAccessToken() && !getRefreshToken()) {
       forceLogoutToLogin("Sesi Anda telah berakhir. Silakan masuk kembali.");
     }
@@ -215,6 +250,83 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       <AppShell storeName={store?.name} storeSector={store?.sector} username={user.username}>
         {children}
       </AppShell>
+
+      <Dialog
+        open={pushPromptOpen}
+        onOpenChange={(open) => {
+          if (!open && typeof window !== "undefined") {
+            window.sessionStorage.setItem("pranatara_push_prompt_dismissed", "1");
+          }
+          setPushPromptOpen(open);
+        }}
+      >
+        <DialogContent className="max-w-md border-[#dcd4be] bg-[#fefbf3] text-[#073642]">
+          <DialogHeader>
+            <div className="flex items-center gap-2.5">
+              <span className="h-9 w-9 rounded-lg bg-[#eee8d5] flex items-center justify-center text-[#b54012] shrink-0">
+                <BellRing className="h-5 w-5" />
+              </span>
+              <DialogTitle className="text-base font-bold text-[#073642]">
+                Aktifkan Notifikasi Toko
+              </DialogTitle>
+            </div>
+            <DialogDescription className="text-xs sm:text-sm text-[#586e75] pt-1 leading-relaxed">
+              Izinkan notifikasi agar Anda langsung menerima pemberitahuan saat ada pesanan baru, pembayaran QRIS masuk, stok menipis, usulan agen AI, atau saat kuota AI platform habis.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={enablingPush}
+              onClick={() => {
+                if (typeof window !== "undefined") {
+                  window.sessionStorage.setItem("pranatara_push_prompt_dismissed", "1");
+                }
+                setPushPromptOpen(false);
+              }}
+              className="min-h-10 border-[#dcd4be] bg-[#fdf6e3] text-[#073642] hover:bg-[#eee8d5]"
+            >
+              Nanti Saja
+            </Button>
+            <Button
+              type="button"
+              disabled={enablingPush}
+              onClick={async () => {
+                setEnablingPush(true);
+                try {
+                  const res = await enableAndSubscribeWebPush();
+                  if (res.ok) {
+                    toast.success(res.message);
+                    setPushPromptOpen(false);
+                  } else {
+                    toast.info(res.message);
+                    if (res.permission !== "default") {
+                      setPushPromptOpen(false);
+                    }
+                  }
+                } catch (err) {
+                  toast.error(
+                    err instanceof Error ? err.message : "Gagal mengaktifkan notifikasi."
+                  );
+                } finally {
+                  setEnablingPush(false);
+                }
+              }}
+              className="min-h-10 bg-[#073642] text-[#fdf6e3] hover:bg-[#073642]/90"
+            >
+              {enablingPush ? (
+                <>
+                  <Spinner size="sm" className="mr-2 border-[#fdf6e3]/40 border-t-[#fdf6e3]" />
+                  Mengaktifkan...
+                </>
+              ) : (
+                "Izinkan Notifikasi"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </DashboardContext.Provider>
   );
 }

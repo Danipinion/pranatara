@@ -33,6 +33,7 @@ from app.services.agent_telemetry import (
     run_agent_eval_suite,
 )
 from app.services.ai_provider import consume_platform_ai_quota_if_needed
+from app.services.web_push import trigger_push_notification_async
 
 router = APIRouter(prefix="/api/v1/agent", tags=["Agentic AI"])
 
@@ -313,6 +314,16 @@ def _create_agent_run(
     for appr in created_approvals:
         db.refresh(appr)
 
+    trigger_push_notification_async(
+        store_id=store.id,
+        user_id=user.id,
+        pref_key="new_approval",
+        title="Usulan Agen AI Siap Ditinjau",
+        body=str(plans[0].get("summary") or "Ada usulan baru dari Agen AI menunggu keputusan Anda.")[:160],
+        url="/dashboard/agen",
+        tag=f"approval-{primary.id}",
+    )
+
     return AgentRunResponse(
         run_id=thread_id,
         approval_id=primary.id,
@@ -537,6 +548,27 @@ def _run_execution_and_record(
 
     db.commit()
     db.refresh(approval)
+    if ok:
+        if approval.action_type == "promo_post" and exec_result.get("channel") == "telegram":
+            trigger_push_notification_async(
+                store_id=store.id,
+                user_id=user.id,
+                pref_key="promo_sent",
+                title="Promo Telegram Terkirim",
+                body=str(exec_result.get("summary") or "Promosi toko berhasil dikirim ke channel Telegram.")[:160],
+                url="/dashboard/promosi",
+                tag=f"promo-sent-{approval.id}",
+            )
+    else:
+        trigger_push_notification_async(
+            store_id=store.id,
+            user_id=user.id,
+            pref_key="publish_failed",
+            title="Eksekusi Agen Gagal",
+            body=str(exec_result.get("error") or "Tindakan agen gagal dijalankan. Anda dapat mencoba ulang di halaman Agen AI.")[:160],
+            url="/dashboard/agen",
+            tag=f"exec-failed-{approval.id}",
+        )
     return exec_result
 
 

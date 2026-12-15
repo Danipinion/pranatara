@@ -8,6 +8,7 @@ from app.api.agent import router as agent_router
 from app.api.auth import router as auth_router
 from app.api.dashboard import router as dashboard_router
 from app.api.integrations import router as integrations_router
+from app.api.notifications import router as notifications_router
 from app.api.orders import analytics_router, router as orders_router
 from app.api.payments import router as payments_router
 from app.api.products import router as products_router
@@ -132,6 +133,7 @@ app.include_router(dashboard_router)
 app.include_router(integrations_router)
 app.include_router(payments_router)
 app.include_router(agent_router)
+app.include_router(notifications_router)
 
 
 @app.get("/health")

@@ -56,6 +56,7 @@ from app.schemas.store import (
 from app.services.agent_guardrails import validate_user_input
 from app.services.agent_rate_limit import extract_client_ip, public_chat_rate_limiter
 from app.services.agent_scheduler import trigger_stock_alert_check_async
+from app.services.web_push import trigger_push_notification_async
 from app.services.ai_provider import (
     _has_valid_custom_ai,
     consume_platform_ai_quota_if_needed,
@@ -1289,6 +1290,15 @@ def create_public_store_order(
     )
     db.commit()
     db.refresh(order)
+
+    trigger_push_notification_async(
+        store_id=store.id,
+        pref_key="new_order",
+        title=f"Pesanan Online Baru {order.order_number}",
+        body=f"Dari {order.customer_name} senilai Rp{gross_total:,}.".replace(",", "."),
+        url="/dashboard/pesanan",
+        tag=f"new-order-{order.id}",
+    )
 
     has_low_stock = (
         db.query(Product.id)

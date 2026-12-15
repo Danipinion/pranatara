@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models.models import AuditEvent, Order, Store, utc_now
+from app.services.web_push import trigger_push_notification_async
 
 logger = logging.getLogger(__name__)
 
@@ -286,6 +287,16 @@ def mark_order_qris_paid(
                 "source": source,
             },
         )
+    )
+    trigger_push_notification_async(
+        store_id=order.store_id,
+        pref_key="qris_payment_paid",
+        title=f"Pembayaran QRIS Lunas ({order.order_number})",
+        body=(
+            f"Pembayaran sebesar Rp{int(order.gross_total or 0):,} berhasil diverifikasi."
+        ).replace(",", "."),
+        url="/dashboard/pesanan",
+        tag=f"qris-paid-{order.id}",
     )
     return True
 
