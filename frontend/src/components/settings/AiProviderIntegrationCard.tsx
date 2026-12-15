@@ -323,15 +323,43 @@ export function AiProviderIntegrationCard({
                   )}
                 </>
               ) : ai?.platform_available ? (
-                <>
+                <div className="space-y-2">
                   <p className="font-semibold inline-flex items-center gap-1.5 text-[#073642]">
                     <CheckCircle2 className="h-4 w-4 text-[#1b6e68]" />
                     Menggunakan AI Bawaan Platform
                   </p>
                   <p className="text-xs text-[#586e75]">
-                    Siap langsung dipakai tanpa perlu memasukkan kunci sendiri. Anda dapat beralih ke akun Gemini, Claude, atau ChatGPT pribadi kapan saja.
+                    Siap langsung dipakai dengan kuota uji coba {ai.platform_quota_limit ?? 10} kali per hari per akun (reset 00:00 WIB). Anda juga dapat beralih ke akun AI pribadi kapan saja.
                   </p>
-                </>
+                  {(() => {
+                    const limit = ai.platform_quota_limit ?? 10;
+                    const remaining = ai.platform_quota_remaining ?? limit;
+                    const used = ai.platform_quota_used ?? Math.max(0, limit - remaining);
+                    const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                    return (
+                      <div className="rounded-md border border-[#dcd4be] bg-[#fefbf3] px-3 py-2 space-y-1.5 max-w-md">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-[#586e75]">Kuota uji coba hari ini</span>
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              remaining <= 0 ? "text-[#be2523]" : "text-[#073642]"
+                            }`}
+                          >
+                            Tersisa {remaining}/{limit}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[#eee8d5] overflow-hidden">
+                          <div
+                            className={`h-full transition-all ${
+                              remaining <= 0 ? "bg-[#be2523]" : "bg-[#1b6e68]"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
               ) : (
                 <>
                   <p className="font-semibold text-[#073642]">

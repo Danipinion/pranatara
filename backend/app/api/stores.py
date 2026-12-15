@@ -8,7 +8,7 @@ from typing import Any
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from sqlalchemy.orm import Session, selectinload
 
 from app.agent.tools import execute_publish_store
@@ -53,7 +53,15 @@ from app.schemas.store import (
     StoreResponse,
     StoreUpdateRequest,
 )
-from app.services.ai_provider import is_store_ai_configured, require_store_ai_configured
+from app.services.agent_guardrails import validate_user_input
+from app.services.agent_rate_limit import extract_client_ip, public_chat_rate_limiter
+from app.services.agent_scheduler import trigger_stock_alert_check_async
+from app.services.ai_provider import (
+    _has_valid_custom_ai,
+    consume_platform_ai_quota_if_needed,
+    is_store_ai_configured,
+    require_store_ai_configured,
+)
 from app.services.doit_payment import (
     create_doit_qris_payment,
     get_platform_doit_credentials,
@@ -637,14 +645,20 @@ def ai_assist_storefront_design(
     db: Session = Depends(get_db),
 ):
     store = _get_merchant_store(user, db)
-    require_store_ai_configured(store.id, db)
+    clean_instruction = validate_user_input(payload.instruction, context="cms_ai", max_length=600)
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     products = _load_public_products(store.id, db)
     base_config = dict(payload.current_config or _effective_draft_config(store))
     updated_config, summary, changed_sections, source = generate_storefront_cms_update(
         store=store,
         products=products,
         current_config=base_config,
-        instruction=payload.instruction,
+        instruction=clean_instruction,
         db=db,
     )
     return StorefrontAIAssistResponse(
@@ -1276,6 +1290,19 @@ def create_public_store_order(
     db.commit()
     db.refresh(order)
 
+    has_low_stock = (
+        db.query(Product.id)
+        .filter(
+            Product.store_id == store.id,
+            Product.is_active.is_(True),
+            Product.stock <= Product.min_stock,
+        )
+        .first()
+        is not None
+    )
+    if has_low_stock:
+        trigger_stock_alert_check_async(store.id)
+
     whatsapp_url = _build_public_order_whatsapp_url(
         store,
         order_number=order_number,
@@ -1420,15 +1447,29 @@ def simulate_public_qris_order_paid(
 def chat_with_public_store_assistant(
     slug: str,
     payload: PublicStoreChatRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ):
     store = _get_published_store_or_404(slug, db)
     require_store_ai_configured(store.id, db)
+    clean_message = validate_user_input(payload.message, context="buyer_chat", max_length=600)
+    is_platform_mode = not _has_valid_custom_ai(store.id, db)
+    public_chat_rate_limiter.check_and_record(
+        slug=store.slug,
+        client_ip=extract_client_ip(request),
+        is_platform_mode=is_platform_mode,
+    )
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     products = _load_public_products(store.id, db)
     reply, suggested_ids, source = answer_buyer_question(
         store=store,
         products=products,
-        message=payload.message,
+        message=clean_message,
         history=[{"role": m.role, "content": m.content} for m in payload.history],
         db=db,
     )

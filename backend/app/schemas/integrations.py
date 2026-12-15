@@ -46,7 +46,11 @@ class AiProviderSpecResponse(BaseModel):
 class AiAgentIntegrationStatus(BaseModel):
     mode: Literal["platform", "custom"] = "platform"
     platform_available: bool = False
-    platform_model: str = "gemini-2.0-flash"
+    platform_model: str = ""
+    platform_quota_limit: int = 10
+    platform_quota_used: int = 0
+    platform_quota_remaining: int = 10
+    platform_quota_reset_at: datetime | None = None
     provider: Literal["gemini", "claude", "openai"] | None = None
     provider_label: str | None = None
     model: str | None = None

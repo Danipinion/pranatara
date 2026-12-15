@@ -15,8 +15,9 @@ from app.agent.tools import (
 from app.core.database import get_db
 from app.core.security import require_merchant
 from app.models.models import AgentApproval, PromoSchedule, Store, User, utc_now
-from app.services.ai_provider import require_store_ai_configured
 from app.schemas.agent import (
+    AgentEvalSuiteResponse,
+    AgentObservabilityResponse,
     AgentRunRequest,
     AgentRunResponse,
     AgentRunStatusResponse,
@@ -24,10 +25,19 @@ from app.schemas.agent import (
     ApprovalDetailResponse,
     ApprovalResponse,
 )
+from app.services.agent_guardrails import validate_user_input
+from app.services.agent_memory import record_decision_memory
+from app.services.agent_telemetry import (
+    get_agent_observability_summary,
+    record_agent_trace,
+    run_agent_eval_suite,
+)
+from app.services.ai_provider import consume_platform_ai_quota_if_needed
 
 router = APIRouter(prefix="/api/v1/agent", tags=["Agentic AI"])
 
 PROPOSAL_TTL_HOURS = 24
+MAX_REVISIONS_PER_CHAIN = 3
 
 
 def _get_merchant_store(user: User, db: Session) -> Store:
@@ -179,7 +189,13 @@ def _create_agent_run(
     db: Session,
 ) -> AgentRunResponse:
     store = _get_merchant_store(user, db)
-    require_store_ai_configured(store.id, db)
+    clean_goal = validate_user_input(payload.goal, context="agent_goal", max_length=500)
+    consume_platform_ai_quota_if_needed(
+        store_id=store.id,
+        user_id=store.user_id,
+        db=db,
+        consume=True,
+    )
     thread_id = f"store-{store.id}-{uuid.uuid4().hex[:10]}"
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -193,12 +209,13 @@ def _create_agent_run(
         result = pranatara_agent.invoke(
             {
                 "store_id": store.id,
-                "goal": payload.goal.strip(),
+                "goal": clean_goal,
                 "action_hint": payload.action_hint,
                 "channel": payload.channel,
                 "scheduled_at": scheduled_at_str,
                 "context": {},
                 "plan": {},
+                "plans": [],
                 "previous_plan": None,
                 "decision": None,
                 "rejection_reason": None,
@@ -207,69 +224,111 @@ def _create_agent_run(
             config=config,
         )
     except Exception as exc:
+        record_agent_trace(
+            db,
+            store_id=store.id,
+            run_id=thread_id,
+            workflow="agent_planner",
+            guardrail_status="fallback",
+            success=False,
+            error_summary=str(exc),
+        )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Agen gagal menyiapkan usulan. Tidak ada tindakan yang dieksekusi. ({type(exc).__name__})",
         ) from exc
 
-    plan = result.get("plan") or {}
-    if not isinstance(plan, dict) or not plan.get("action_type"):
+    raw_plans = result.get("plans") or ([result.get("plan")] if isinstance(result.get("plan"), dict) and result["plan"].get("action_type") else [])
+    plans = [p for p in raw_plans if isinstance(p, dict) and p.get("action_type")][:3]
+    if not plans:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Agen tidak menghasilkan proposal yang valid. Tidak ada tindakan yang dieksekusi.",
         )
 
-    proposal_hash = compute_proposal_hash(plan)
     expires_at = utc_now() + timedelta(hours=PROPOSAL_TTL_HOURS)
+    created_approvals: list[AgentApproval] = []
+    for idx, p in enumerate(plans):
+        p_hash = compute_proposal_hash(p)
+        p_thread_id = thread_id if idx == 0 else f"{thread_id}-{idx + 1}"
+        appr = AgentApproval(
+            store_id=store.id,
+            thread_id=p_thread_id,
+            parent_approval_id=None,
+            proposal_version=1,
+            proposal_hash=p_hash,
+            action_type=p.get("action_type", "unknown"),
+            payload=p,
+            status="pending",
+            execution_status="not_started",
+            execution_result=None,
+            expires_at=expires_at,
+        )
+        db.add(appr)
+        db.flush()
+        if appr.action_type == "promo_post":
+            sync_promo_schedule_for_approval(db, store_id=store.id, approval=appr)
+        created_approvals.append(appr)
 
-    approval = AgentApproval(
-        store_id=store.id,
-        thread_id=thread_id,
-        parent_approval_id=None,
-        proposal_version=1,
-        proposal_hash=proposal_hash,
-        action_type=plan.get("action_type", "unknown"),
-        payload=plan,
-        status="pending",
-        execution_status="not_started",
-        execution_result=None,
-        expires_at=expires_at,
-    )
-    db.add(approval)
-    db.flush()
+    primary = created_approvals[0]
+    for idx, appr in enumerate(created_approvals):
+        p = plans[idx]
+        write_audit_event(
+            db,
+            store_id=store.id,
+            actor_user_id=user.id,
+            event_type="agent_run_created",
+            entity_type="agent_approval",
+            entity_id=str(appr.id),
+            summary=f"Agen membuat usulan {appr.action_type} v{appr.proposal_version}: {p.get('summary', '')[:160]}",
+            metadata={
+                "run_id": thread_id,
+                "approval_id": appr.id,
+                "action_type": appr.action_type,
+                "proposal_version": appr.proposal_version,
+                "proposal_hash": appr.proposal_hash,
+                "proposals_count": len(created_approvals),
+            },
+        )
 
-    if approval.action_type == "promo_post":
-        sync_promo_schedule_for_approval(db, store_id=store.id, approval=approval)
-
-    write_audit_event(
+    record_agent_trace(
         db,
         store_id=store.id,
-        actor_user_id=user.id,
-        event_type="agent_run_created",
-        entity_type="agent_approval",
-        entity_id=str(approval.id),
-        summary=f"Agen membuat usulan {approval.action_type} v{approval.proposal_version}: {plan.get('summary', '')[:160]}",
-        metadata={
-            "run_id": thread_id,
-            "approval_id": approval.id,
-            "action_type": approval.action_type,
-            "proposal_version": approval.proposal_version,
-            "proposal_hash": proposal_hash,
-        },
+        run_id=thread_id,
+        workflow="agent_planner",
+        provider=result.get("provider"),
+        model=result.get("model"),
+        latency_ms=int(result.get("latency_ms") or 0),
+        input_tokens_est=int(result.get("input_tokens_est") or 0),
+        output_tokens_est=int(result.get("output_tokens_est") or 0),
+        tool_calls_count=int(result.get("tool_calls_used") or 0),
+        retry_count=int(result.get("retry_count") or 0),
+        guardrail_status=str(result.get("guardrail_status") or "passed"),
+        guardrail_notes=list(result.get("guardrail_notes") or []),
+        critic_status=str(result.get("critic_status") or "passed"),
+        success=True,
+        auto_commit=False,
     )
     db.commit()
-    db.refresh(approval)
+    for appr in created_approvals:
+        db.refresh(appr)
 
     return AgentRunResponse(
         run_id=thread_id,
-        approval_id=approval.id,
+        approval_id=primary.id,
+        approval_ids=[a.id for a in created_approvals],
+        proposals_count=len(created_approvals),
         thread_id=thread_id,
         status="pending_approval",
         process_status="waiting_approval",
-        proposal_version=approval.proposal_version,
-        proposal_hash=proposal_hash,
+        proposal_version=primary.proposal_version,
+        proposal_hash=primary.proposal_hash or compute_proposal_hash(plans[0]),
         expires_at=expires_at,
-        proposal=plan,
+        proposal=plans[0],
+        proposals=plans,
+        tool_calls_used=int(result.get("tool_calls_used") or 0),
+        guardrail_status=str(result.get("guardrail_status") or "passed"),
+        critic_status=str(result.get("critic_status") or "passed"),
     )
 
 
@@ -604,12 +663,23 @@ def decide_approval(
             payload.decision == "reject" and payload.request_revision
         )
         clean_reason = (payload.reason or "").strip()
-        if wants_revision:
-            require_store_ai_configured(store.id, db)
         if wants_revision and not clean_reason:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Alasan revisi wajib diisi agar agen mengetahui penyesuaian yang diinginkan.",
+            )
+        if wants_revision and (approval.proposal_version or 1) >= MAX_REVISIONS_PER_CHAIN + 1:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Batas maksimal 3 kali revisi untuk usulan ini telah tercapai. Silakan tolak tanpa revisi dan buat perintah baru.",
+            )
+        if wants_revision:
+            clean_reason = validate_user_input(clean_reason, context="agent_revision", max_length=500)
+            consume_platform_ai_quota_if_needed(
+                store_id=store.id,
+                user_id=store.user_id,
+                db=db,
+                consume=True,
             )
 
         stored_reason = clean_reason or "Ditolak oleh pemilik usaha tanpa revisi."
@@ -655,6 +725,13 @@ def decide_approval(
                 "request_revision": wants_revision,
                 **({"promo_schedule_id": linked_promo.id} if linked_promo else {}),
             },
+        )
+        record_decision_memory(
+            db,
+            store_id=store.id,
+            approval=approval,
+            decision="revise" if wants_revision else "reject",
+            reason=stored_reason,
         )
         db.commit()
 
@@ -750,6 +827,24 @@ def decide_approval(
                 "proposal_hash": revised_hash,
             },
         )
+        record_agent_trace(
+            db,
+            store_id=store.id,
+            run_id=revision_thread_id,
+            workflow="agent_planner",
+            provider=resumed.get("provider"),
+            model=resumed.get("model"),
+            latency_ms=int(resumed.get("latency_ms") or 0),
+            input_tokens_est=int(resumed.get("input_tokens_est") or 0),
+            output_tokens_est=int(resumed.get("output_tokens_est") or 0),
+            tool_calls_count=int(resumed.get("tool_calls_used") or 0),
+            retry_count=int(resumed.get("retry_count") or 0),
+            guardrail_status=str(resumed.get("guardrail_status") or "passed"),
+            guardrail_notes=list(resumed.get("guardrail_notes") or []),
+            critic_status=str(resumed.get("critic_status") or "passed"),
+            success=True,
+            auto_commit=False,
+        )
         db.commit()
         db.refresh(new_approval)
 
@@ -788,6 +883,13 @@ def decide_approval(
             "proposal_hash": stored_hash,
             "idempotency_key": approval.idempotency_key,
         },
+    )
+    record_decision_memory(
+        db,
+        store_id=store.id,
+        approval=approval,
+        decision="approve",
+        reason=None,
     )
     db.commit()
 
@@ -867,3 +969,23 @@ def retry_approval_execution(
         "proposal_version": approval.proposal_version,
         "proposal_hash": approval.proposal_hash,
     }
+
+
+@router.get("/observability", response_model=AgentObservabilityResponse)
+def get_agent_observability(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    """Return 30d agent performance metrics, guardrail interventions, and learned store memory."""
+    store = _get_merchant_store(user, db)
+    return get_agent_observability_summary(db, store.id)
+
+
+@router.post("/evals/run", response_model=AgentEvalSuiteResponse)
+def run_store_agent_evals(
+    user: User = Depends(require_merchant),
+    db: Session = Depends(get_db),
+):
+    """Execute golden agentic evaluation checks (guardrails, critic, RAG, schema) without mutating store."""
+    store = _get_merchant_store(user, db)
+    return run_agent_eval_suite(db, store.id)

@@ -210,7 +210,7 @@ function RingkasanSkeleton() {
 }
 
 export default function RingkasanPage() {
-  const { user, store, aiConfigured } = useDashboard();
+  const { user, store, aiConfigured, platformQuotaExhausted } = useDashboard();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -365,7 +365,11 @@ export default function RingkasanPage() {
         </div>
       </header>
 
-      {!aiConfigured && <AiSetupBanner />}
+      {!aiConfigured ? (
+        <AiSetupBanner variant="unconfigured" />
+      ) : platformQuotaExhausted ? (
+        <AiSetupBanner variant="quota_exhausted" />
+      ) : null}
 
       {/* Primary Metric Cards */}
       <section aria-label="Metrik utama usaha" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

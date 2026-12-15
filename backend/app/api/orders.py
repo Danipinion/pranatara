@@ -31,6 +31,7 @@ from app.schemas.orders import (
     SalesTrendPoint,
     TopProductStat,
 )
+from app.services.agent_scheduler import trigger_stock_alert_check_async
 
 WIB = timezone(timedelta(hours=7))
 
@@ -547,6 +548,8 @@ def create_order(
     )
 
     db.commit()
+    if any(entry["stock_after"] <= int(entry["product"].min_stock or 0) for entry in prepared_items):
+        trigger_stock_alert_check_async(store.id)
     created = (
         db.query(Order)
         .options(joinedload(Order.items))

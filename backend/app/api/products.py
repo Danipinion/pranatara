@@ -27,6 +27,7 @@ from app.schemas.product import (
     StockAdjustmentResponse,
     StockMovementResponse,
 )
+from app.services.agent_scheduler import trigger_stock_alert_check_async
 from app.services.storage import upload_product_image
 
 ALLOWED_IMAGE_TYPES = {
@@ -501,6 +502,8 @@ def create_product(
     )
     db.commit()
     db.refresh(product)
+    if "stock" in updates and product.stock != previous_stock and product.stock <= product.min_stock:
+        trigger_stock_alert_check_async(store.id)
     return product
 
 
@@ -761,6 +764,8 @@ def update_product(
 
     db.commit()
     db.refresh(product)
+    if "stock" in updates and product.stock != previous_stock and product.stock <= product.min_stock:
+        trigger_stock_alert_check_async(store.id)
     return product
 
 
@@ -884,6 +889,8 @@ def adjust_product_stock(
     db.commit()
     db.refresh(product)
     db.refresh(movement)
+    if payload.delta < 0 and product.stock <= product.min_stock:
+        trigger_stock_alert_check_async(store.id)
 
     movement_resp = StockMovementResponse(
         id=movement.id,
